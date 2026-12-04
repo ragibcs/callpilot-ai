@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 from api.routes.agent_stream import router as agent_stream_router
 from api.routes.auth import router as auth_router
+from api.routes.call_intelligence import router as call_intelligence_router
 from api.routes.campaign import router as campaign_router
 from api.routes.contact_center import router as contact_center_router
 from api.routes.credentials import router as credentials_router
@@ -53,6 +54,7 @@ router.include_router(workflow_builder_router)
 router.include_router(workflow_router)
 router.include_router(workflow_text_chat_router)
 router.include_router(user_router)
+router.include_router(call_intelligence_router)
 router.include_router(campaign_router)
 router.include_router(contact_center_router)
 router.include_router(credentials_router)
