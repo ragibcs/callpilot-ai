@@ -1787,6 +1787,7 @@ class OrganizationMemberModel(Base):
     organization = relationship("OrganizationModel")
     user = relationship("UserModel")
 
+
     __table_args__ = (
         UniqueConstraint("organization_id", "user_id", name="uq_org_member_org_user"),
         Index("ix_org_members_org_role", "organization_id", "role"),
@@ -1840,3 +1841,50 @@ class PasswordResetTokenModel(Base):
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
 
     user = relationship("UserModel")
+
+
+class IPTSPTrunkModel(Base):
+    """Multi-tenant Bangladesh IPTSP SIP trunk configuration (encrypted credentials)."""
+
+    __tablename__ = "iptsp_trunks"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(
+        Integer, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name = Column(String(128), nullable=False)
+    provider_name = Column(String(64), nullable=False)
+    sip_host = Column(String(255), nullable=False)
+    sip_port = Column(Integer, nullable=False, default=5060, server_default=text("5060"))
+    transport = Column(String(16), nullable=False, default="udp", server_default=text("'udp'"))
+    auth_username = Column(String(128), nullable=True)
+    encrypted_password = Column(Text, nullable=True)
+    outbound_clid_e164 = Column(String(32), nullable=True)
+    max_channels = Column(Integer, nullable=False, default=10, server_default=text("10"))
+    registration_status = Column(
+        String(32), nullable=False, default="UNREGISTERED", server_default=text("'UNREGISTERED'")
+    )
+    is_active = Column(Boolean, nullable=False, default=True, server_default=text("true"))
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
+    updated_at = Column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC), onupdate=lambda: datetime.now(UTC)
+    )
+
+
+class TenantDIDModel(Base):
+    """Multi-tenant E.164 (+880) DID routing table."""
+
+    __tablename__ = "tenant_dids"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(
+        Integer, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    trunk_id = Column(Integer, ForeignKey("iptsp_trunks.id", ondelete="SET NULL"), nullable=True)
+    phone_e164 = Column(String(32), unique=True, nullable=False, index=True)
+    route_type = Column(String(32), nullable=False, default="AI_AGENT", server_default=text("'AI_AGENT'"))
+    route_target_id = Column(String(128), nullable=True)
+    default_language = Column(String(32), nullable=False, default="bn-BD", server_default=text("'bn-BD'"))
+    recording_enabled = Column(Boolean, nullable=False, default=True, server_default=text("true"))
+    disclosure_text = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC))

@@ -66,10 +66,37 @@ services:
     networks:
       - app-network
 
+  freeswitch:
+    build:
+      context: ./telephony/freeswitch
+    profiles: ["telephony"]
+    environment:
+      FREESWITCH_ESL_PASSWORD: ${FREESWITCH_ESL_PASSWORD:-ClueCon}
+      MINIO_ENDPOINT: http://minio:9000
+    ports:
+      - "127.0.0.1:8021:8021"
+      - "5060:5060/udp"
+      - "5060:5060/tcp"
+      - "7443:7443"
+    volumes:
+      - freeswitch_recordings:/var/spool/callpilot/recordings
+    networks:
+      - app-network
+
+  coturn:
+    image: docker.io/coturn/coturn:4.8.0
+    profiles: ["telephony"]
+    ports:
+      - "3478:3478/udp"
+      - "3478:3478/tcp"
+    networks:
+      - app-network
+
 volumes:
   postgres_data:
   redis_data:
   minio_data:
+  freeswitch_recordings:
 
 networks:
   app-network:

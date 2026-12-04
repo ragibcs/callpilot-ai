@@ -12,6 +12,7 @@ from api.db.organization_configuration_client import OrganizationConfigurationCl
 from api.db.organization_usage_client import OrganizationUsageClient
 from api.db.rbac_client import RBACClient
 from api.db.reports_client import ReportsClient
+from api.db.telephony_bd_client import TelephonyBDClient
 from api.db.telephony_configuration_client import TelephonyConfigurationClient
 from api.db.telephony_phone_number_client import TelephonyPhoneNumberClient
 from api.db.telephony_trunk_client import TelephonyTrunkClient
@@ -53,6 +54,7 @@ class DBClient(
     ToolClient,
     KnowledgeBaseClient,
     WorkflowRecordingClient,
+    TelephonyBDClient,
     TelephonyConfigurationClient,
     TelephonyPhoneNumberClient,
     TelephonyTrunkClient,
