@@ -7,8 +7,15 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: var(--font-inter), var(--font-hind-siliguri), sans-serif;
+  --font-mono: var(--font-jetbrains-mono), monospace;
+  --color-brand-primary: #0F766E;
+  --color-brand-hover: #115E59;
+  --color-ai-accent: #4F46E5;
+  --color-status-ready: #15803D;
+  --color-status-warn: #B45309;
+  --color-status-danger: #B91C1C;
+  --color-status-info: #0369A1;
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
