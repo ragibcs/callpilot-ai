@@ -2,9 +2,12 @@ from api.db.agent_trigger_client import AgentTriggerClient
 from api.db.api_key_client import APIKeyClient
 from api.db.builder_run_client import BuilderRunClient
 from api.db.campaign_client import CampaignClient
+from api.db.contact_center_client import ContactCenterClient
+from api.db.crm_kb_client import CRMKBComplianceClient
 from api.db.embed_token_client import EmbedTokenClient
 from api.db.folder_client import FolderClient
 from api.db.integration_client import IntegrationClient
+from api.db.intelligence_billing_client import IntelligenceBillingClient
 from api.db.knowledge_base_client import KnowledgeBaseClient
 from api.db.model_connection_client import ModelConnectionClient
 from api.db.organization_client import OrganizationClient
@@ -45,6 +48,9 @@ class DBClient(
     IntegrationClient,
     WorkflowTemplateClient,
     CampaignClient,
+    ContactCenterClient,
+    CRMKBComplianceClient,
+    IntelligenceBillingClient,
     ReportsClient,
     APIKeyClient,
     EmbedTokenClient,

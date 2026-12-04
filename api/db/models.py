@@ -1888,3 +1888,294 @@ class TenantDIDModel(Base):
     recording_enabled = Column(Boolean, nullable=False, default=True, server_default=text("true"))
     disclosure_text = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
+
+
+# ---------------------------------------------------------------------------
+# Phase 3: Human Contact Center Models
+# ---------------------------------------------------------------------------
+
+
+class AgentStateModel(Base):
+    __tablename__ = "agent_states"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(
+        Integer, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    status = Column(String(32), nullable=False, default="LOGGED_OUT", server_default=text("'LOGGED_OUT'"))
+    reason = Column(String(64), nullable=True)
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
+
+    __table_args__ = (
+        UniqueConstraint("organization_id", "user_id", name="uq_agent_state_org_user"),
+    )
+
+
+class QueueModel(Base):
+    __tablename__ = "queues"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(
+        Integer, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name = Column(String(128), nullable=False)
+    strategy = Column(
+        String(48), nullable=False, default="LONGEST_IDLE_AGENT", server_default=text("'LONGEST_IDLE_AGENT'")
+    )
+    sla_seconds = Column(Integer, nullable=False, default=30, server_default=text("30"))
+    is_active = Column(Boolean, nullable=False, default=True, server_default=text("true"))
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
+
+    __table_args__ = (
+        UniqueConstraint("organization_id", "name", name="uq_queues_org_name"),
+    )
+
+
+class QueueAgentModel(Base):
+    __tablename__ = "queue_agents"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(
+        Integer, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    queue_id = Column(Integer, ForeignKey("queues.id", ondelete="CASCADE"), nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    tier_level = Column(Integer, nullable=False, default=1, server_default=text("1"))
+    tier_position = Column(Integer, nullable=False, default=1, server_default=text("1"))
+
+    __table_args__ = (
+        UniqueConstraint("queue_id", "user_id", name="uq_queue_agents_queue_user"),
+    )
+
+
+class DispositionModel(Base):
+    __tablename__ = "dispositions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(
+        Integer, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    code = Column(String(64), nullable=False)
+    label = Column(String(128), nullable=False)
+    is_active = Column(Boolean, nullable=False, default=True, server_default=text("true"))
+
+    __table_args__ = (
+        UniqueConstraint("organization_id", "code", name="uq_dispositions_org_code"),
+    )
+
+
+class CallWrapUpModel(Base):
+    __tablename__ = "call_wrap_ups"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(
+        Integer, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    call_uuid = Column(String(128), nullable=False, index=True)
+    agent_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    disposition_code = Column(String(64), nullable=False)
+    notes = Column(Text, nullable=True)
+    ai_draft_notes = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
+
+
+# ---------------------------------------------------------------------------
+# Phase 4: CRM, Knowledge Base FAQs, DND & PDPA Consents
+# ---------------------------------------------------------------------------
+
+
+class CustomerModel(Base):
+    __tablename__ = "customers"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(
+        Integer, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    phone_e164 = Column(String(32), nullable=False)
+    name = Column(String(255), nullable=True)
+    email = Column(String(255), nullable=True)
+    language_pref = Column(String(32), nullable=False, default="bn-BD", server_default=text("'bn-BD'"))
+    tags = Column(JSON, nullable=False, default=list, server_default=text("'[]'::json"))
+    custom_fields = Column(JSON, nullable=False, default=dict, server_default=text("'{}'::json"))
+    last_interaction_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
+
+    __table_args__ = (
+        UniqueConstraint("organization_id", "phone_e164", name="uq_customers_org_phone"),
+    )
+
+
+class TicketModel(Base):
+    __tablename__ = "tickets"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(
+        Integer, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    customer_id = Column(Integer, ForeignKey("customers.id", ondelete="CASCADE"), nullable=False, index=True)
+    call_uuid = Column(String(128), nullable=True)
+    subject = Column(String(255), nullable=False)
+    description = Column(Text, nullable=True)
+    status = Column(String(32), nullable=False, default="OPEN", server_default=text("'OPEN'"))
+    priority = Column(String(32), nullable=False, default="MEDIUM", server_default=text("'MEDIUM'"))
+    assigned_to_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
+
+
+class CustomerNoteModel(Base):
+    __tablename__ = "customer_notes"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(
+        Integer, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    customer_id = Column(Integer, ForeignKey("customers.id", ondelete="CASCADE"), nullable=False)
+    author_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    body = Column(Text, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
+
+
+class KBFAQModel(Base):
+    __tablename__ = "kb_faqs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(
+        Integer, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    question = Column(Text, nullable=False)
+    answer = Column(Text, nullable=False)
+    language = Column(String(32), nullable=False, default="bn-BD", server_default=text("'bn-BD'"))
+    category = Column(String(64), nullable=True)
+    status = Column(String(32), nullable=False, default="ACTIVE", server_default=text("'ACTIVE'"))
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
+
+
+class DNCNumberModel(Base):
+    __tablename__ = "dnc_numbers"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(
+        Integer, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    phone_e164 = Column(String(32), nullable=False)
+    source = Column(String(64), nullable=False, default="MANUAL", server_default=text("'MANUAL'"))
+    reason = Column(String(255), nullable=True)
+    expires_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
+
+    __table_args__ = (
+        UniqueConstraint("organization_id", "phone_e164", name="uq_dnc_org_phone"),
+    )
+
+
+class CustomerConsentModel(Base):
+    __tablename__ = "customer_consents"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(
+        Integer, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    phone_e164 = Column(String(32), nullable=False)
+    channel = Column(String(32), nullable=False, default="VOICE", server_default=text("'VOICE'"))
+    purpose = Column(String(128), nullable=False, default="OUTBOUND_CAMPAIGN", server_default=text("'OUTBOUND_CAMPAIGN'"))
+    consent_given = Column(Boolean, nullable=False, default=True, server_default=text("true"))
+    proof_ref = Column(String(255), nullable=True)
+    recorded_at = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
+    revoked_at = Column(DateTime(timezone=True), nullable=True)
+
+
+# ---------------------------------------------------------------------------
+# Phase 5: BTRC Call Detail Records (180d+ Retention Lock)
+# ---------------------------------------------------------------------------
+
+
+class CallDetailRecordModel(Base):
+    __tablename__ = "call_detail_records"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(
+        Integer, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    call_uuid = Column(String(128), unique=True, nullable=False)
+    direction = Column(String(16), nullable=False)
+    handler_type = Column(String(32), nullable=False, default="AI_ONLY", server_default=text("'AI_ONLY'"))
+    caller_e164 = Column(String(32), nullable=False)
+    callee_e164 = Column(String(32), nullable=False)
+    duration_seconds = Column(Integer, nullable=False, default=0, server_default=text("0"))
+    recording_s3_key = Column(String(512), nullable=True)
+    disclosure_played = Column(Boolean, nullable=False, default=True, server_default=text("true"))
+    retention_until = Column(DateTime(timezone=True), nullable=False)
+    transcript_json = Column(JSON, nullable=False, default=list, server_default=text("'[]'::json"))
+    ai_summary = Column(Text, nullable=True)
+    sentiment = Column(String(24), nullable=True)
+    outcome = Column(String(64), nullable=True)
+    action_items_json = Column(JSON, nullable=False, default=list, server_default=text("'[]'::json"))
+    started_at = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
+    ended_at = Column(DateTime(timezone=True), nullable=True)
+
+
+# ---------------------------------------------------------------------------
+# Phase 6: Native BD SaaS Billing Models
+# ---------------------------------------------------------------------------
+
+
+class SubscriptionPlanModel(Base):
+    __tablename__ = "subscription_plans"
+
+    id = Column(Integer, primary_key=True, index=True)
+    code = Column(String(32), unique=True, nullable=False)
+    name = Column(String(128), nullable=False)
+    price_bdt = Column(Integer, nullable=False)
+    price_usd = Column(Integer, nullable=False)
+    included_minutes = Column(Integer, nullable=False)
+    max_seats = Column(Integer, nullable=False)
+    max_concurrency = Column(Integer, nullable=False)
+    is_active = Column(Boolean, nullable=False, default=True, server_default=text("true"))
+
+
+class OrgSubscriptionModel(Base):
+    __tablename__ = "org_subscriptions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(
+        Integer, ForeignKey("organizations.id", ondelete="CASCADE"), unique=True, nullable=False, index=True
+    )
+    plan_code = Column(String(32), nullable=False)
+    status = Column(String(32), nullable=False, default="trialing", server_default=text("'trialing'"))
+    gateway = Column(String(32), nullable=True)
+    encrypted_agreement_id = Column(Text, nullable=True)
+    minutes_used = Column(Integer, nullable=False, default=0, server_default=text("0"))
+    current_period_end = Column(DateTime(timezone=True), nullable=True)
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
+
+
+class PaymentTransactionModel(Base):
+    __tablename__ = "payment_transactions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(
+        Integer, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    gateway = Column(String(32), nullable=False)
+    external_tx_id = Column(String(128), unique=True, nullable=False)
+    amount_bdt = Column(Integer, nullable=False)
+    vat_bdt = Column(Integer, nullable=False, default=0, server_default=text("0"))
+    status = Column(String(32), nullable=False)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
+
+
+class InvoiceModel(Base):
+    __tablename__ = "invoices"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(
+        Integer, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    invoice_number = Column(String(64), unique=True, nullable=False)
+    mushak_bin = Column(String(64), nullable=True)
+    subtotal_bdt = Column(Integer, nullable=False)
+    vat_bdt = Column(Integer, nullable=False)
+    total_bdt = Column(Integer, nullable=False)
+    status = Column(String(32), nullable=False, default="PAID", server_default=text("'PAID'"))
+    issued_at = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
