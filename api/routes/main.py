@@ -10,6 +10,7 @@ from api.routes.auth import router as auth_router
 from api.routes.campaign import router as campaign_router
 from api.routes.contact_center import router as contact_center_router
 from api.routes.credentials import router as credentials_router
+from api.routes.crm_kb_compliance import router as crm_kb_compliance_router
 from api.routes.dograh_account_connect import router as dograh_account_connect_router
 from api.routes.folder import router as folder_router
 from api.routes.knowledge_base import router as knowledge_base_router
@@ -55,6 +56,7 @@ router.include_router(user_router)
 router.include_router(campaign_router)
 router.include_router(contact_center_router)
 router.include_router(credentials_router)
+router.include_router(crm_kb_compliance_router)
 router.include_router(tool_router)
 router.include_router(organization_router)
 router.include_router(org_admin_router)
