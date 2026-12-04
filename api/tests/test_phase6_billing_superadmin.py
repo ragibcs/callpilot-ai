@@ -90,8 +90,11 @@ def test_superadmin_suspend_and_audited_impersonation_rbac():
 
     # SUPER_ADMIN succeeds and writes immutable audit logs
     sa_client = TestClient(_app_for(Role.SUPER_ADMIN))
-    mock_audit = AsyncMock()
-    with patch("api.routes.billing_superadmin.db_client.create_audit_log", mock_audit):
+    mock_db = SimpleNamespace(
+        upsert_org_subscription=AsyncMock(),
+        create_audit_log=AsyncMock(),
+    )
+    with patch("api.routes.billing_superadmin.db_client", mock_db):
         assert sa_client.post("/api/v1/superadmin/organizations/2/suspend").status_code == 200
         assert (
             sa_client.post(
@@ -100,4 +103,5 @@ def test_superadmin_suspend_and_audited_impersonation_rbac():
             ).status_code
             == 200
         )
-        assert mock_audit.await_count == 2
+        mock_db.upsert_org_subscription.assert_awaited_once()
+        assert mock_db.create_audit_log.await_count == 2

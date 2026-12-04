@@ -51,9 +51,31 @@ def test_audited_recording_download_and_btrc_export_rbac():
     assert agent_client.get("/api/v1/calls/export/btrc-csv").status_code == 403
 
     # ANALYST can export BTRC CDRs and audit log is written
+    from datetime import UTC, datetime
+
+    now = datetime.now(UTC)
     analyst_client = TestClient(_app_for(Role.ANALYST))
-    mock_audit = AsyncMock()
-    with patch("api.routes.call_intelligence.db_client.create_audit_log", mock_audit):
+    mock_db = SimpleNamespace(
+        list_cdrs=AsyncMock(
+            return_value=[
+                SimpleNamespace(
+                    call_uuid="org-1-cdr",
+                    direction="INBOUND",
+                    caller_e164="+8801712345678",
+                    callee_e164="+8809612000111",
+                    handler_type="AI_ONLY",
+                    duration_seconds=142,
+                    started_at=now,
+                    retention_until=compute_retention_until(now),
+                    disclosure_played=True,
+                    outcome="resolved",
+                    sentiment="positive",
+                )
+            ]
+        ),
+        create_audit_log=AsyncMock(),
+    )
+    with patch("api.routes.call_intelligence.db_client", mock_db):
         r_csv = analyst_client.get("/api/v1/calls/export/btrc-csv")
         assert r_csv.status_code == 200
         assert "retention_until_dhaka" in r_csv.text
@@ -62,4 +84,4 @@ def test_audited_recording_download_and_btrc_export_rbac():
         r_rec = analyst_client.get("/api/v1/calls/call-uuid-1/recording-url")
         assert r_rec.status_code == 200
         assert r_rec.json()["s3_key"] == "1/recordings/call-uuid-1.wav"
-        assert mock_audit.await_count == 2
+        assert mock_db.create_audit_log.await_count == 2

@@ -84,24 +84,48 @@ def test_crm_ticket_from_live_call_and_dnd_audit_log():
     app.dependency_overrides[get_auth_context] = lambda: ctx
     client = TestClient(app)
 
-    r_ticket = client.post(
-        "/api/v1/crm/tickets",
-        json={
-            "customer_phone": "01712345678",
-            "call_uuid": "call-live-99",
-            "subject": "bKash cash-out refund",
-            "priority": "HIGH",
-        },
+    mock_db = SimpleNamespace(
+        upsert_customer=AsyncMock(
+            return_value=SimpleNamespace(id=5, name=None, language_pref="bn-BD")
+        ),
+        create_ticket=AsyncMock(
+            return_value=SimpleNamespace(
+                id=9,
+                call_uuid="call-live-99",
+                subject="bKash cash-out refund",
+                priority="HIGH",
+                status="OPEN",
+            )
+        ),
+        upsert_dnc_number=AsyncMock(
+            return_value=SimpleNamespace(
+                id=3,
+                organization_id=1,
+                phone_e164="+8801712345678",
+                source="VOICE_OPTOUT",
+                reason="Caller requested DND",
+            )
+        ),
+        create_audit_log=AsyncMock(),
     )
-    assert r_ticket.status_code == 201
-    assert r_ticket.json()["customer_phone_e164"] == "+8801712345678"
-    assert "bKash cash-out refund" in r_ticket.json()["caller_memory_preview"]
 
-    mock_audit = AsyncMock()
-    with patch("api.routes.crm_kb_compliance.db_client.create_audit_log", mock_audit):
+    with patch("api.routes.crm_kb_compliance.db_client", mock_db):
+        r_ticket = client.post(
+            "/api/v1/crm/tickets",
+            json={
+                "customer_phone": "01712345678",
+                "call_uuid": "call-live-99",
+                "subject": "bKash cash-out refund",
+                "priority": "HIGH",
+            },
+        )
+        assert r_ticket.status_code == 201
+        assert r_ticket.json()["customer_phone_e164"] == "+8801712345678"
+        assert "bKash cash-out refund" in r_ticket.json()["caller_memory_preview"]
+
         r_dnd = client.post(
             "/api/v1/compliance/dnc",
             json={"phone": "01712345678", "source": "VOICE_OPTOUT", "reason": "Caller requested DND"},
         )
         assert r_dnd.status_code == 201
-        mock_audit.assert_awaited_once()
+        mock_db.create_audit_log.assert_awaited_once()
