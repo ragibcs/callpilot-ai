@@ -167,6 +167,22 @@ class UserModel(Base):
     __tablename__ = "users"
     id = Column(Integer, primary_key=True, index=True)
     provider_id = Column(String, unique=True, index=True, nullable=False)
+    public_uuid = Column(
+        String(36),
+        unique=True,
+        index=True,
+        nullable=False,
+        default=lambda: str(uuid.uuid4()),
+    )
+    name = Column(String(255), nullable=True)
+    industry = Column(String(100), nullable=True)
+    timezone = Column(
+        String(64), nullable=False, default="Asia/Dhaka", server_default=text("'Asia/Dhaka'")
+    )
+    default_language = Column(
+        String(32), nullable=False, default="bn-BD", server_default=text("'bn-BD'")
+    )
+    onboarding_completed_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     workflows = relationship("WorkflowModel", back_populates="user")
     selected_organization_id = Column(
@@ -218,6 +234,22 @@ class OrganizationModel(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     provider_id = Column(String, unique=True, index=True, nullable=False)
+    public_uuid = Column(
+        String(36),
+        unique=True,
+        index=True,
+        nullable=False,
+        default=lambda: str(uuid.uuid4()),
+    )
+    name = Column(String(255), nullable=True)
+    industry = Column(String(100), nullable=True)
+    timezone = Column(
+        String(64), nullable=False, default="Asia/Dhaka", server_default=text("'Asia/Dhaka'")
+    )
+    default_language = Column(
+        String(32), nullable=False, default="bn-BD", server_default=text("'bn-BD'")
+    )
+    onboarding_completed_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
 
     # Deprecated: MPS owns quota and credit ledger state.
@@ -1720,3 +1752,91 @@ class KnowledgeBaseChunkModel(Base):
             postgresql_ops={"embedding": "vector_cosine_ops"},
         ),
     )
+
+
+class OrganizationMemberModel(Base):
+    """Per-organization RBAC membership for CallPilot AI (5 roles)."""
+
+    __tablename__ = "organization_members"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(
+        Integer, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    role = Column(
+        String(32),
+        nullable=False,
+        default="ORG_ADMIN",
+        server_default=text("'ORG_ADMIN'"),
+    )
+    skills = Column(JSON, nullable=False, default=list, server_default=text("'[]'::json"))
+    sip_extension = Column(String(32), nullable=True)
+    is_active = Column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
+    updated_at = Column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        onupdate=lambda: datetime.now(UTC),
+    )
+
+    organization = relationship("OrganizationModel")
+    user = relationship("UserModel")
+
+    __table_args__ = (
+        UniqueConstraint("organization_id", "user_id", name="uq_org_member_org_user"),
+        Index("ix_org_members_org_role", "organization_id", "role"),
+    )
+
+
+class AuditLogModel(Base):
+    """Immutable compliance audit log scoped to an organization."""
+
+    __tablename__ = "audit_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(
+        Integer, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    actor_user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    actor_role = Column(String(32), nullable=True)
+    action = Column(String(128), nullable=False, index=True)
+    resource_type = Column(String(64), nullable=False)
+    resource_id = Column(String(128), nullable=True)
+    metadata_json = Column(
+        JSON, nullable=False, default=dict, server_default=text("'{}'::json")
+    )
+    ip_address = Column(String(64), nullable=True)
+    created_at = Column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True
+    )
+
+    organization = relationship("OrganizationModel")
+    actor = relationship("UserModel")
+
+    __table_args__ = (
+        Index("ix_audit_logs_org_created", "organization_id", "created_at"),
+    )
+
+
+class PasswordResetTokenModel(Base):
+    """Single-use password reset token store."""
+
+    __tablename__ = "password_reset_tokens"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    token_hash = Column(String(128), unique=True, nullable=False, index=True)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    used_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
+
+    user = relationship("UserModel")
