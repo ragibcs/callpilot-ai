@@ -85,6 +85,13 @@ export const CALLPILOT_NAV_ITEMS: NavItem[] = [
     group: "Platform",
     roles: ["SUPER_ADMIN"],
   },
+  {
+    id: "environment",
+    label: "Environment (.env)",
+    href: "/settings/environment",
+    group: "Platform",
+    roles: ["SUPER_ADMIN"],
+  },
 ];
 
 export function getNavItemsForRole(role: CallPilotRole): NavItem[] {
