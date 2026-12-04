@@ -4,7 +4,7 @@ from typing import Any, Optional
 
 from loguru import logger
 
-from api.constants import DEPLOYMENT_MODE
+from api.constants import DEPLOYMENT_MODE, ENABLE_MPS
 from api.db import db_client
 from api.db.organization_configuration_client import LEASE_COMPLETED
 from api.enums import OrganizationConfigurationKey
@@ -21,7 +21,7 @@ async def ensure_hosted_mps_billing_account_v2(
     OSS deployments use their configured service key's billing account (or an
     existing legacy per-key quota); local signup does not create an account.
     """
-    if DEPLOYMENT_MODE == "oss":
+    if not ENABLE_MPS or DEPLOYMENT_MODE == "oss":
         return None
 
     return await mps_service_key_client.ensure_billing_account_v2(
@@ -54,7 +54,7 @@ async def ensure_signup_grant(organization_id: int, *, created_by: str) -> None:
     Dependency failures release the lease, so the next request retries,
     without preventing authentication.
     """
-    if DEPLOYMENT_MODE == "oss":
+    if not ENABLE_MPS or DEPLOYMENT_MODE == "oss":
         return
     actor_key = f"{_SIGNUP_GRANT_KEY}:{created_by}"
     owner_token = None

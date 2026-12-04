@@ -10,6 +10,7 @@ import tempfile
 
 from loguru import logger
 
+from api.constants import ENABLE_MPS
 from api.db import db_client
 from api.db.models import KnowledgeBaseChunkModel
 from api.services.gen_ai import build_embedding_service
@@ -64,6 +65,13 @@ async def process_knowledge_base_document(
     temp_file_path = None
 
     try:
+        if not ENABLE_MPS:
+            await db_client.update_document_status(
+                document_id,
+                "failed",
+                error_message="External MPS document parsing is disabled; local parser activates in Phase 4.",
+            )
+            return
         await db_client.update_document_status(document_id, "processing")
 
         filename = s3_key.split("/")[-1]

@@ -883,6 +883,8 @@ def check_prereqs() -> None:
 
 
 def ensure_submodule() -> None:
+    if (ROOT / "pipecat" / "pyproject.toml").exists():
+        return
     status = out(["git", "submodule", "status", "pipecat"])
     if status.startswith("-") or not (ROOT / "pipecat" / "pyproject.toml").exists():
         step("Fetching the pipecat submodule")

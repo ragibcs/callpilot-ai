@@ -19,6 +19,7 @@ from api.constants import (
     DEPLOYMENT_MODE,
     DOGRAH_DEPLOYMENT_ID,
     DOGRAH_MPS_SECRET_KEY,
+    ENABLE_MPS,
     MPS_API_URL,
 )
 from api.db import db_client

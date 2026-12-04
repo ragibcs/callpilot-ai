@@ -10,7 +10,7 @@ from typing import Any
 
 from loguru import logger
 
-from api.constants import DEPLOYMENT_MODE
+from api.constants import DEPLOYMENT_MODE, ENABLE_MPS
 from api.db import db_client
 from api.enums import WorkflowRunMode
 from api.services.managed_model_services import get_mps_correlation_id
@@ -35,7 +35,7 @@ def _duration_seconds_from_usage_info(workflow_run) -> float | None:
 
 async def report_workflow_run_platform_usage(workflow_run) -> None:
     """Report hosted platform usage for a completed workflow run to MPS."""
-    if DEPLOYMENT_MODE == "oss":
+    if not ENABLE_MPS or DEPLOYMENT_MODE == "oss":
         return
 
     if getattr(workflow_run, "mode", None) == WorkflowRunMode.TEXTCHAT.value:

@@ -19,7 +19,7 @@ from datetime import timedelta
 
 from loguru import logger
 
-from api.constants import DEPLOYMENT_MODE
+from api.constants import DEPLOYMENT_MODE, ENABLE_MPS
 from api.db import db_client
 from api.db.organization_configuration_client import LEASE_COMPLETED
 from api.enums import OrganizationConfigurationKey
@@ -64,6 +64,8 @@ async def ensure_organization_bootstrapped(
     Never raises. A provisioning failure must not fail authentication — the
     caller is a legitimately authenticated user either way.
     """
+    if not ENABLE_MPS:
+        return True
     try:
         state = await db_client.get_configuration_values(
             organization_id, [_BOOTSTRAP_KEY, _CATALOG_DEFAULT_KEY]

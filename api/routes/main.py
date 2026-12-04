@@ -54,8 +54,11 @@ router.include_router(tool_router)
 router.include_router(organization_router)
 router.include_router(model_connections_router)
 router.include_router(s3_router)
-router.include_router(service_keys_router)
-router.include_router(dograh_account_connect_router)
+from api.constants import ENABLE_MPS
+
+if ENABLE_MPS:
+    router.include_router(service_keys_router)
+    router.include_router(dograh_account_connect_router)
 router.include_router(organization_usage_router)
 router.include_router(reports_router)
 router.include_router(webrtc_signaling_router)
