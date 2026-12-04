@@ -44,3 +44,4 @@ cryptography<51
 langchain-core==1.6.6
 langgraph==1.2.14
 langgraph-checkpoint==4.2.0
+phonenumbers>=8.13.50
