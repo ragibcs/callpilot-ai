@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 from api.routes.agent_stream import router as agent_stream_router
 from api.routes.auth import router as auth_router
+from api.routes.billing_superadmin import router as billing_superadmin_router
 from api.routes.call_intelligence import router as call_intelligence_router
 from api.routes.campaign import router as campaign_router
 from api.routes.contact_center import router as contact_center_router
@@ -83,6 +84,7 @@ router.include_router(workflow_recording_router)
 router.include_router(tts_cache_router)
 router.include_router(folder_router)
 router.include_router(auth_router)
+router.include_router(billing_superadmin_router)
 router.include_router(node_types_router)
 router.include_router(agent_stream_router)
 
