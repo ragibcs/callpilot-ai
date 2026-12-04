@@ -1,4 +1,4 @@
-"""Human Contact Center API: Agent states, queues, AI-to-human handoff, call controls, supervisor monitor & SSE."""
+"""Human Contact Center API: Live DB-backed agent states, queues, AI-to-human handoff, call controls, supervisor monitor & SSE."""
 
 from typing import Literal
 
@@ -20,6 +20,19 @@ _esl = FreeSWITCHESLClient()
 class AgentStateRequest(BaseModel):
     status: Literal["LOGGED_OUT", "NOT_READY", "READY", "ON_CALL", "ACW"]
     reason: str | None = Field(default=None, max_length=64)
+
+
+class QueueCreateRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=128)
+    strategy: Literal[
+        "LONGEST_IDLE_AGENT",
+        "ROUND_ROBIN",
+        "TOP_DOWN",
+        "AGENT_WITH_LEAST_TALK_TIME",
+        "AGENT_WITH_FEWEST_CALLS",
+        "RANDOM",
+    ] = "LONGEST_IDLE_AGENT"
+    sla_seconds: int = Field(default=30, ge=5, le=600)
 
 
 class HandoffRequest(BaseModel):
@@ -55,21 +68,68 @@ async def update_my_state(
         require_roles(Role.AGENT, Role.SUPERVISOR, Role.ORG_ADMIN, Role.SUPER_ADMIN)
     ),
 ):
+    row = await db_client.upsert_agent_state(
+        ctx.organization_id,
+        ctx.user.id,
+        status=payload.status,
+        reason=payload.reason,
+    )
     evt = cc_event_hub.publish(
         ctx.organization_id,
         "agent.state_changed",
         {
             "user_id": ctx.user.id,
-            "status": payload.status,
-            "reason": payload.reason,
+            "status": row.status,
+            "reason": row.reason,
         },
     )
     return {
-        "user_id": ctx.user.id,
-        "organization_id": ctx.organization_id,
-        "status": payload.status,
-        "reason": payload.reason,
+        "user_id": row.user_id,
+        "organization_id": row.organization_id,
+        "status": row.status,
+        "reason": row.reason,
         "event_id": evt.event_id,
+    }
+
+
+@router.get("/queues")
+async def list_queues(
+    ctx: AuthContext = Depends(
+        require_roles(Role.AGENT, Role.SUPERVISOR, Role.ORG_ADMIN, Role.SUPER_ADMIN)
+    ),
+):
+    rows = await db_client.list_queues(ctx.organization_id)
+    return [
+        {
+            "id": q.id,
+            "organization_id": q.organization_id,
+            "name": q.name,
+            "strategy": q.strategy,
+            "sla_seconds": q.sla_seconds,
+            "is_active": q.is_active,
+        }
+        for q in rows
+    ]
+
+
+@router.post("/queues", status_code=201)
+async def create_queue(
+    payload: QueueCreateRequest,
+    ctx: AuthContext = Depends(require_roles(Role.SUPERVISOR, Role.ORG_ADMIN, Role.SUPER_ADMIN)),
+):
+    q = await db_client.create_queue(
+        ctx.organization_id,
+        name=payload.name,
+        strategy=payload.strategy,
+        sla_seconds=payload.sla_seconds,
+    )
+    return {
+        "id": q.id,
+        "organization_id": q.organization_id,
+        "name": q.name,
+        "strategy": q.strategy,
+        "sla_seconds": q.sla_seconds,
+        "is_active": q.is_active,
     }
 
 
@@ -152,17 +212,31 @@ async def submit_wrap_up(
         require_roles(Role.AGENT, Role.SUPERVISOR, Role.ORG_ADMIN, Role.SUPER_ADMIN)
     ),
 ):
+    wrap = await db_client.create_wrap_up(
+        ctx.organization_id,
+        call_uuid=call_uuid,
+        agent_user_id=ctx.user.id,
+        disposition_code=payload.disposition_code,
+        notes=payload.notes,
+        ai_draft_notes=payload.ai_draft_notes,
+    )
     evt = cc_event_hub.publish(
         ctx.organization_id,
         "call.wrapped_up",
         {
+            "wrap_up_id": wrap.id,
             "call_uuid": call_uuid,
             "agent_user_id": ctx.user.id,
-            "disposition_code": payload.disposition_code,
-            "notes": payload.notes,
+            "disposition_code": wrap.disposition_code,
+            "notes": wrap.notes,
         },
     )
-    return {"call_uuid": call_uuid, "disposition_code": payload.disposition_code, "event_id": evt.event_id}
+    return {
+        "id": wrap.id,
+        "call_uuid": call_uuid,
+        "disposition_code": wrap.disposition_code,
+        "event_id": evt.event_id,
+    }
 
 
 @router.post("/supervisor/calls/{call_uuid}/monitor", response_model=CallControlResponse)
