@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { type Invitation, Registerer, SessionState, UserAgent } from "sip.js";
 
 export type SoftphoneCallState = "idle" | "ringing" | "active" | "hold" | "acw";
 
@@ -22,6 +23,7 @@ interface SipContextValue {
   activeCall: ActiveCallSession | null;
   muted: boolean;
   wssConnected: boolean;
+  registerSip: (config: { wssUrl: string; sipUri: string; password: string }) => Promise<void>;
   simulateIncoming: (session: ActiveCallSession) => void;
   answerCall: () => void;
   toggleMute: () => void;
@@ -37,7 +39,53 @@ export function SipProvider({ children }: { children: React.ReactNode }) {
   const [callState, setCallState] = useState<SoftphoneCallState>("idle");
   const [activeCall, setActiveCall] = useState<ActiveCallSession | null>(null);
   const [muted, setMuted] = useState(false);
-  const [wssConnected] = useState(true);
+  const [wssConnected, setWssConnected] = useState(false);
+
+  const uaRef = useRef<UserAgent | null>(null);
+  const invitationRef = useRef<Invitation | null>(null);
+
+  const registerSip = useCallback(
+    async ({ wssUrl, sipUri, password }: { wssUrl: string; sipUri: string; password: string }) => {
+      const uri = UserAgent.makeURI(sipUri);
+      if (!uri) throw new Error("Invalid SIP URI");
+      const ua = new UserAgent({
+        uri,
+        authorizationPassword: password,
+        transportOptions: { server: wssUrl },
+        delegate: {
+          onInvite: (invitation: Invitation) => {
+            invitationRef.current = invitation;
+            const caller = invitation.remoteIdentity.uri.user || "Unknown";
+            setActiveCall({
+              callUuid: invitation.id,
+              callerE164: caller,
+            });
+            setCallState("ringing");
+            invitation.stateChange.addListener((state) => {
+              if (state === SessionState.Established) {
+                setCallState("active");
+              } else if (state === SessionState.Terminated) {
+                invitationRef.current = null;
+                setCallState("acw");
+              }
+            });
+          },
+        },
+      });
+      await ua.start();
+      const registerer = new Registerer(ua);
+      await registerer.register();
+      uaRef.current = ua;
+      setWssConnected(true);
+    },
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      uaRef.current?.stop().catch(() => {});
+    };
+  }, []);
 
   const simulateIncoming = useCallback((session: ActiveCallSession) => {
     setActiveCall(session);
@@ -45,6 +93,9 @@ export function SipProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const answerCall = useCallback(() => {
+    if (invitationRef.current) {
+      invitationRef.current.accept().catch(() => {});
+    }
     setActiveCall((prev) => (prev ? { ...prev, startedAt: Date.now() } : prev));
     setCallState("active");
   }, []);
@@ -56,6 +107,10 @@ export function SipProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const endCall = useCallback(() => {
+    if (invitationRef.current) {
+      invitationRef.current.bye().catch(() => {});
+      invitationRef.current = null;
+    }
     setMuted(false);
     setCallState("acw");
   }, []);
@@ -65,7 +120,6 @@ export function SipProvider({ children }: { children: React.ReactNode }) {
     setCallState("idle");
   }, []);
 
-  // Global live-call keyboard shortcuts: Alt+A (Answer), Alt+M (Mute), Alt+H (Hold), Alt+E (End)
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (!e.altKey) return;
@@ -100,6 +154,7 @@ export function SipProvider({ children }: { children: React.ReactNode }) {
         activeCall,
         muted,
         wssConnected,
+        registerSip,
         simulateIncoming,
         answerCall,
         toggleMute,
