@@ -1,0 +1,106 @@
+{
+  "artboards": [
+    {
+      "file": "Main.dc.html",
+      "x": 0,
+      "y": 0,
+      "w": 1280,
+      "h": 760,
+      "title": "Dashboard",
+      "expand": "fill"
+    },
+    {
+      "file": "ContactCenter.dc.html",
+      "x": 1360,
+      "y": 0,
+      "w": 1280,
+      "h": 760,
+      "title": "Live Contact Center",
+      "expand": "fill"
+    },
+    {
+      "file": "CallHistory.dc.html",
+      "x": 0,
+      "y": 880,
+      "w": 1280,
+      "h": 760,
+      "title": "Call History",
+      "expand": "fill"
+    },
+    {
+      "file": "CampaignWizard.dc.html",
+      "x": 1360,
+      "y": 880,
+      "w": 1280,
+      "h": 760,
+      "title": "New campaign",
+      "expand": "fill"
+    },
+    {
+      "file": "Login.dc.html",
+      "x": 0,
+      "y": 1760,
+      "w": 1280,
+      "h": 760,
+      "title": "Login",
+      "expand": "fill"
+    },
+    {
+      "file": "AgentStudio.dc.html",
+      "x": 1360,
+      "y": 1760,
+      "w": 1280,
+      "h": 760,
+      "title": "AI Agent Studio",
+      "expand": "fill"
+    },
+    {
+      "file": "KnowledgeBase.dc.html",
+      "x": 0,
+      "y": 2640,
+      "w": 1280,
+      "h": 760,
+      "title": "Knowledge Base",
+      "expand": "fill"
+    },
+    {
+      "file": "CRM.dc.html",
+      "x": 1360,
+      "y": 2640,
+      "w": 1280,
+      "h": 760,
+      "title": "CRM Customer",
+      "expand": "fill"
+    },
+    {
+      "file": "Analytics.dc.html",
+      "x": 0,
+      "y": 3520,
+      "w": 1280,
+      "h": 760,
+      "title": "Analytics",
+      "expand": "fill"
+    },
+    {
+      "file": "Billing.dc.html",
+      "x": 1360,
+      "y": 3520,
+      "w": 1280,
+      "h": 760,
+      "title": "Settings · Billing",
+      "expand": "fill"
+    },
+    {
+      "file": "SuperAdmin.dc.html",
+      "x": 0,
+      "y": 4400,
+      "w": 1280,
+      "h": 760,
+      "title": "Super Admin",
+      "expand": "fill"
+    }
+  ],
+  "launch": {
+    "view": "canvas"
+  }
+}
