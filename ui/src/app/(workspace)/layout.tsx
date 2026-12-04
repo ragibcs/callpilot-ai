@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 
 import { CallPilotAppShell } from "@/components/layout/CallPilotAppShell";
+import { SipProvider } from "@/components/softphone/SipProvider";
 import type { CallPilotRole } from "@/lib/rbac";
 
 interface StoredUser {
@@ -31,12 +32,14 @@ export default function WorkspaceLayout({ children }: { children: React.ReactNod
   const initials = (user?.name || user?.email || "CP").slice(0, 2).toUpperCase();
 
   return (
-    <CallPilotAppShell
-      role={user?.role ?? "ORG_ADMIN"}
-      organizationName={user?.organization_name || "CallPilot Workspace"}
-      userInitials={initials}
-    >
-      {children}
-    </CallPilotAppShell>
+    <SipProvider>
+      <CallPilotAppShell
+        role={user?.role ?? "ORG_ADMIN"}
+        organizationName={user?.organization_name || "CallPilot Workspace"}
+        userInitials={initials}
+      >
+        {children}
+      </CallPilotAppShell>
+    </SipProvider>
   );
 }

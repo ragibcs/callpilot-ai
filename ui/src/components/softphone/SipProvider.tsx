@@ -1,0 +1,164 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+
+export type SoftphoneCallState = "idle" | "ringing" | "active" | "hold" | "acw";
+
+export interface ActiveCallSession {
+  callUuid: string;
+  callerE164: string;
+  customerName?: string;
+  queueName?: string;
+  aiSummary?: string;
+  transcript?: Array<{ speaker: string; text: string }>;
+  sentiment?: "positive" | "neutral" | "negative";
+  startedAt?: number;
+}
+
+interface SipContextValue {
+  callState: SoftphoneCallState;
+  activeCall: ActiveCallSession | null;
+  muted: boolean;
+  wssConnected: boolean;
+  simulateIncoming: (session: ActiveCallSession) => void;
+  answerCall: () => void;
+  toggleMute: () => void;
+  toggleHold: () => void;
+  endCall: () => void;
+  completeWrapUp: () => void;
+}
+
+const SipContext = createContext<SipContextValue | null>(null);
+
+export function SipProvider({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname() || "";
+  const [callState, setCallState] = useState<SoftphoneCallState>("idle");
+  const [activeCall, setActiveCall] = useState<ActiveCallSession | null>(null);
+  const [muted, setMuted] = useState(false);
+  const [wssConnected] = useState(true);
+
+  const simulateIncoming = useCallback((session: ActiveCallSession) => {
+    setActiveCall(session);
+    setCallState("ringing");
+  }, []);
+
+  const answerCall = useCallback(() => {
+    setActiveCall((prev) => (prev ? { ...prev, startedAt: Date.now() } : prev));
+    setCallState("active");
+  }, []);
+
+  const toggleMute = useCallback(() => setMuted((m) => !m), []);
+
+  const toggleHold = useCallback(() => {
+    setCallState((s) => (s === "active" ? "hold" : s === "hold" ? "active" : s));
+  }, []);
+
+  const endCall = useCallback(() => {
+    setMuted(false);
+    setCallState("acw");
+  }, []);
+
+  const completeWrapUp = useCallback(() => {
+    setActiveCall(null);
+    setCallState("idle");
+  }, []);
+
+  // Global live-call keyboard shortcuts: Alt+A (Answer), Alt+M (Mute), Alt+H (Hold), Alt+E (End)
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (!e.altKey) return;
+      const key = e.key.toLowerCase();
+      if (key === "a" && callState === "ringing") {
+        e.preventDefault();
+        answerCall();
+      } else if (key === "m" && (callState === "active" || callState === "hold")) {
+        e.preventDefault();
+        toggleMute();
+      } else if (key === "h" && (callState === "active" || callState === "hold")) {
+        e.preventDefault();
+        toggleHold();
+      } else if (key === "e" && (callState === "active" || callState === "hold")) {
+        e.preventDefault();
+        endCall();
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [answerCall, callState, endCall, toggleHold, toggleMute]);
+
+  const showFloatingDock =
+    activeCall !== null &&
+    (callState === "active" || callState === "hold" || callState === "ringing") &&
+    !pathname.startsWith("/contact-center");
+
+  return (
+    <SipContext.Provider
+      value={{
+        callState,
+        activeCall,
+        muted,
+        wssConnected,
+        simulateIncoming,
+        answerCall,
+        toggleMute,
+        toggleHold,
+        endCall,
+        completeWrapUp,
+      }}
+    >
+      {children}
+
+      {showFloatingDock && activeCall && (
+        <div
+          role="region"
+          aria-label="Active call controls"
+          className="fixed bottom-4 right-4 z-50 flex items-center gap-3 rounded-xl border border-[#0F766E] bg-white px-4 py-2.5 shadow-lg"
+        >
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FEE2E2] px-2 py-0.5 text-xs font-semibold text-[#B91C1C]">
+            <span className="h-2 w-2 rounded-full bg-[#B91C1C]" />
+            REC
+          </span>
+          <div className="text-xs">
+            <div className="font-mono font-semibold text-[#0F172A]">{activeCall.callerE164}</div>
+            <div className="text-[#475569]">{callState === "hold" ? "On Hold" : "Live Call"}</div>
+          </div>
+          <button
+            type="button"
+            onClick={toggleMute}
+            className="rounded-lg border border-[#CBD5E1] px-2.5 py-1 text-xs font-semibold"
+          >
+            {muted ? "Unmute" : "Mute"}
+          </button>
+          <button
+            type="button"
+            onClick={toggleHold}
+            className="rounded-lg border border-[#CBD5E1] px-2.5 py-1 text-xs font-semibold"
+          >
+            {callState === "hold" ? "Resume" : "Hold"}
+          </button>
+          <Link
+            href="/contact-center"
+            className="rounded-lg bg-[#0F766E] px-2.5 py-1 text-xs font-semibold text-white"
+          >
+            Return to Call
+          </Link>
+          <button
+            type="button"
+            onClick={endCall}
+            className="rounded-lg bg-[#B91C1C] px-2.5 py-1 text-xs font-semibold text-white"
+          >
+            End
+          </button>
+        </div>
+      )}
+    </SipContext.Provider>
+  );
+}
+
+export function useSipSoftphone(): SipContextValue {
+  const ctx = useContext(SipContext);
+  if (!ctx) throw new Error("useSipSoftphone must be used within SipProvider");
+  return ctx;
+}
