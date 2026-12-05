@@ -167,22 +167,6 @@ class UserModel(Base):
     __tablename__ = "users"
     id = Column(Integer, primary_key=True, index=True)
     provider_id = Column(String, unique=True, index=True, nullable=False)
-    public_uuid = Column(
-        String(36),
-        unique=True,
-        index=True,
-        nullable=False,
-        default=lambda: str(uuid.uuid4()),
-    )
-    name = Column(String(255), nullable=True)
-    industry = Column(String(100), nullable=True)
-    timezone = Column(
-        String(64), nullable=False, default="Asia/Dhaka", server_default=text("'Asia/Dhaka'")
-    )
-    default_language = Column(
-        String(32), nullable=False, default="bn-BD", server_default=text("'bn-BD'")
-    )
-    onboarding_completed_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
     workflows = relationship("WorkflowModel", back_populates="user")
     selected_organization_id = Column(
