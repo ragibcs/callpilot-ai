@@ -102,6 +102,10 @@ def setup_call():
             AsyncMock(return_value=SimpleNamespace(has_quota=True)),
         ),
         patch(
+            f"{MODULE}.enforce_outbound_compliance",
+            AsyncMock(side_effect=lambda _org_id, raw_phone, **_kw: raw_phone),
+        ),
+        patch(
             f"{MODULE}.circuit_breaker",
             SimpleNamespace(
                 record_and_evaluate=AsyncMock(), pause_on_provider_error=AsyncMock()

@@ -2,10 +2,11 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import NewCampaignWizardPage from '../(workspace)/campaigns/new/page';
 import EditCampaignPage from './[campaignId]/edit/page';
-import NewCampaignPage from './new/page';
 
 const mocks = vi.hoisted(() => ({
+    callpilotFetch: vi.fn(),
     create: vi.fn(),
     update: vi.fn(),
     defaults: vi.fn(),
@@ -20,6 +21,7 @@ vi.mock('next/navigation', () => ({
     useParams: () => ({ campaignId: '42' }),
 }));
 vi.mock('@/lib/auth', () => ({ useAuth: () => mocks.auth }));
+vi.mock('@/lib/callpilotApi', () => ({ callpilotFetch: mocks.callpilotFetch }));
 vi.mock('@/components/ui/select', () => {
     const Wrapper = ({ children }: { children: ReactNode }) => <div>{children}</div>;
     return { Select: Wrapper, SelectContent: Wrapper, SelectItem: Wrapper, SelectTrigger: Wrapper, SelectValue: () => null };
@@ -55,6 +57,7 @@ beforeEach(() => {
         disconnect() {}
     });
 
+    mocks.callpilotFetch.mockReset().mockResolvedValue({ id: 42 });
     mocks.create.mockReset().mockResolvedValue({ data: { id: 42 } });
     mocks.update.mockReset().mockResolvedValue({ data: { id: 42 } });
     mocks.defaults.mockResolvedValue({
@@ -70,21 +73,20 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals());
 
-it('keeps the organization zero-retry default when creating a campaign', async () => {
-    render(<NewCampaignPage />);
-    fireEvent.change(screen.getByLabelText('Campaign Name'), { target: { value: 'Call campaign' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Select test CSV' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Select test workflow' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Advanced Settings' }));
-    await waitFor(() => expect((screen.getByLabelText('Max Retries') as HTMLInputElement).value).toBe('0'));
+it('submits zero max_retries when configured in the new campaign wizard', async () => {
+    const { container } = render(<NewCampaignWizardPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'Continue to retry rules' }));
+    const retriesInput = container.querySelector('input[type="number"]') as HTMLInputElement;
+    expect(retriesInput).not.toBeNull();
+    fireEvent.change(retriesInput, { target: { value: '0' } });
 
-    const submit = screen.getByRole<HTMLButtonElement>('button', { name: 'Create Campaign' });
-    expect(submit.disabled).toBe(false);
-    const form = submit.closest('form');
-    if (!form) throw new Error('Create campaign form not found');
-    fireEvent.submit(form);
-    await waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1));
-    expect(mocks.create.mock.calls[0][0].body.retry_config.max_retries).toBe(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Continue to launch' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Launch campaign' }));
+
+    await waitFor(() => expect(mocks.callpilotFetch).toHaveBeenCalledTimes(1));
+    const [url, init] = mocks.callpilotFetch.mock.calls[0];
+    expect(url).toBe('/api/v1/campaign/create');
+    expect(JSON.parse(init.body).retry_config).toMatchObject({ enabled: false, max_retries: 0 });
 });
 
 it.each([['0', 0], ['3', 3], ['', 2]])('saves edited retry limit %j as %d', async (input, expected) => {

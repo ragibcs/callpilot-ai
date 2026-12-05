@@ -583,7 +583,7 @@ async def superadmin_system_health(
     pg_probe = {"status": "unreachable"}
     t0 = time.perf_counter()
     try:
-        await asyncio.wait_for(db_client.execute_raw_query("SELECT 1"), timeout=2.0)
+        await asyncio.wait_for(db_client.health_check(), timeout=2.0)
         pg_probe = {"status": "healthy", "latency_ms": round((time.perf_counter() - t0) * 1000, 1)}
     except Exception as exc:
         pg_probe = {"status": "unreachable", "error": str(exc)}

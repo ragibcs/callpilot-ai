@@ -12,6 +12,16 @@ from api.services.auth.depends import get_user
 from api.services.call_concurrency import CallConcurrencyLimitError
 
 
+@pytest.fixture(autouse=True)
+def _bypass_compliance_for_route_unit_tests():
+    """Keep legacy route setup/owner/concurrency tests focused; compliance is tested in test_h3_compliance_dial_guard.py."""
+    with patch(
+        "api.routes.telephony.enforce_outbound_compliance",
+        new=AsyncMock(side_effect=lambda _org_id, raw_phone, **_kw: raw_phone),
+    ):
+        yield
+
+
 def _make_test_app() -> FastAPI:
     app = FastAPI()
     app.include_router(router)

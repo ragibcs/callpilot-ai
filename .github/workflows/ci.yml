@@ -1,0 +1,126 @@
+name: CallPilot AI CI
+
+on:
+  push:
+    branches: [main, "feat/**"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  license-and-hygiene:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify zero proprietary easycallcenter365 references
+        run: |
+          if grep -rn --exclude-dir=.git --exclude-dir=node_modules --exclude="test_phase7_production_gate.py" "easycallcenter365" api/ ui/ telephony/ deploy/; then
+            echo "Forbidden proprietary reference found!"
+            exit 1
+          fi
+      - name: Verify MPS permanently disabled in constants.py
+        run: |
+          grep -q '^ENABLE_MPS = False$' api/constants.py
+
+  backend-and-rls:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: callpilot
+          POSTGRES_PASSWORD: ci_pg_admin_password
+          POSTGRES_DB: callpilot
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U callpilot -d callpilot"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build production API image (Python 3.13 + pipecat deps)
+        run: docker build -t callpilot-api:ci -f api/Dockerfile .
+
+      - name: Provision non-superuser callpilot_app role & verify single Alembic head
+        env:
+          PGPASSWORD: ci_pg_admin_password
+        run: |
+          psql -h 127.0.0.1 -U callpilot -d postgres -c "CREATE ROLE callpilot_app WITH LOGIN PASSWORD 'ci_app_password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;"
+          psql -h 127.0.0.1 -U callpilot -d callpilot -c "REVOKE ALL ON SCHEMA public FROM PUBLIC; GRANT USAGE ON SCHEMA public TO callpilot_app;"
+          psql -h 127.0.0.1 -U callpilot -d postgres -c "CREATE DATABASE callpilot_pytest;"
+          HEAD_COUNT=$(docker run --rm --network host -v "$PWD:/app" -w /app -e DATABASE_URL="postgresql+asyncpg://callpilot:ci_pg_admin_password@127.0.0.1:5432/callpilot" callpilot-api:ci alembic -c api/alembic.ini heads | wc -l)
+          test "$HEAD_COUNT" -eq 1
+          docker run --rm --network host -v "$PWD:/app" -w /app -e DATABASE_URL="postgresql+asyncpg://callpilot:ci_pg_admin_password@127.0.0.1:5432/callpilot" callpilot-api:ci alembic -c api/alembic.ini upgrade head
+          psql -h 127.0.0.1 -U callpilot -d callpilot -c "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO callpilot_app; GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO callpilot_app;"
+
+      - name: Run CallPilot Hardening, PG17 Non-Superuser RLS, Phase 1-7 & Route/Campaign Suites
+        run: |
+          docker run --rm --network host -v "$PWD:/app" -w /app \
+            -e PYTHONPATH=/app:/app/pipecat/src \
+            -e ENVIRONMENT=test \
+            -e DATABASE_URL="sqlite+aiosqlite:///:memory:" \
+            -e CALLPILOT_PG_APP_TEST_URL="postgresql+asyncpg://callpilot_app:ci_app_password@127.0.0.1:5432/callpilot" \
+            -e REDIS_URL="redis://127.0.0.1:6379/0" \
+            callpilot-api:ci sh -c '
+              /opt/venv/bin/pip install --no-cache-dir pytest pytest-asyncio aiosqlite &&
+              /opt/venv/bin/python3 -m pytest \
+                api/tests/test_h1_tenant_isolation_pg.py \
+                api/tests/test_h2_call_control_esl.py \
+                api/tests/test_h3_compliance_dial_guard.py \
+                api/tests/test_h4_billing_mps.py \
+                api/tests/test_hardening_integration.py \
+                api/tests/test_phase1_foundation.py \
+                api/tests/test_phase2_telephony.py \
+                api/tests/test_phase3_contact_center.py \
+                api/tests/test_phase4_crm_kb_campaigns.py \
+                api/tests/test_phase5_intelligence.py \
+                api/tests/test_phase6_billing_superadmin.py \
+                api/tests/test_phase7_production_gate.py \
+                api/tests/test_env_settings.py \
+                api/tests/test_production_db_integration.py \
+                api/tests/test_db_layer_boundary.py \
+                api/tests/test_telephony_routes.py \
+                api/tests/test_public_agent_routes.py \
+                api/tests/test_campaign_outbound_capacity.py \
+                api/tests/test_campaign_traffic_split.py \
+                -v --tb=short &&
+              DATABASE_URL="postgresql+asyncpg://callpilot:ci_pg_admin_password@127.0.0.1:5432/callpilot_pytest" /opt/venv/bin/python3 -m pytest \
+                api/tests/test_knowledge_base_content_edit.py \
+                api/tests/test_campaign_call_dispatcher.py \
+                api/tests/test_campaign_stale_dispatch_recovery.py \
+                api/tests/test_campaign_traffic_split_db.py \
+                api/tests/test_circuit_breaker_redis.py \
+                api/tests/test_daily_report_db.py \
+                api/tests/test_daily_report_dispositions.py \
+                api/tests/test_embed_token_usage.py \
+                api/tests/telephony/test_default_outbound_adoption.py \
+                api/tests/telephony/test_inactive_config_routing.py \
+                -v --tb=short
+            '
+
+  frontend-ui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm --prefix ui ci
+      - run: npm --prefix ui run lint
+      - run: ./ui/node_modules/.bin/tsc -p ui/tsconfig.json --noEmit
+      - run: npm --prefix ui run test -- --run
+      - run: npm --prefix ui run build

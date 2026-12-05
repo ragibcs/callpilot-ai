@@ -23,9 +23,15 @@ def outbound_configuration_is_ready():
             telephony_configuration_id or 55
         )
     )
-    with patch(
-        "api.routes.public_agent.resolve_outbound_configuration_id",
-        new=guard,
+    with (
+        patch(
+            "api.routes.public_agent.resolve_outbound_configuration_id",
+            new=guard,
+        ),
+        patch(
+            "api.routes.public_agent.enforce_outbound_compliance",
+            new=AsyncMock(side_effect=lambda _org_id, raw_phone, **_kw: raw_phone),
+        ),
     ):
         yield guard
 

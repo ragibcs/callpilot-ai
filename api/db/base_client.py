@@ -65,7 +65,12 @@ class BaseDBClient:
         tokens = set_db_rls_context(organization_id, is_superadmin=is_superadmin)
         try:
             async with self.async_session() as session:
-                async with session.begin():
+                tx_ctx = (
+                    session.begin_nested()
+                    if session.in_transaction()
+                    else session.begin()
+                )
+                async with tx_ctx:
                     if session.bind and session.bind.dialect.name == "postgresql":
                         await session.execute(
                             text(
@@ -87,7 +92,12 @@ class BaseDBClient:
         tokens = set_db_rls_context(None, is_superadmin=True)
         try:
             async with self.async_session() as session:
-                async with session.begin():
+                tx_ctx = (
+                    session.begin_nested()
+                    if session.in_transaction()
+                    else session.begin()
+                )
+                async with tx_ctx:
                     if session.bind and session.bind.dialect.name == "postgresql":
                         await session.execute(
                             text(
@@ -112,3 +122,8 @@ class BaseDBClient:
                 columns = result.keys()
                 return [dict(zip(columns, row)) for row in rows]
             return []
+
+    async def health_check(self) -> bool:
+        """Run a lightweight connectivity check against the primary database."""
+        await self.execute_raw_query("SELECT 1")
+        return True
