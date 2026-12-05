@@ -284,7 +284,13 @@ export function CallPilotAppShell({
           )}
         </header>
 
-        <main className="flex-1 p-5 md:p-6">{children}</main>
+        <main
+          className={
+            /^\/workflow\/\d+$/.test(pathname) ? "flex-1 p-0" : "flex-1 p-5 md:p-6"
+          }
+        >
+          {children}
+        </main>
       </div>
 
       {/* Quick Command Search Modal (Ctrl+K) */}

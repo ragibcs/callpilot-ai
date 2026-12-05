@@ -64,8 +64,14 @@ export function LeadFormsProvider({ children }: { children: ReactNode }) {
   );
 }
 
+const FALLBACK_LEAD_FORMS: LeadFormsContextValue = {
+  openHireExpert: () => {},
+  openEnterprise: () => {},
+  hasOpenedHireRef: { current: true },
+};
+
 export function useLeadForms(): LeadFormsContextValue {
   const ctx = useContext(LeadFormsContext);
-  if (!ctx) throw new Error("useLeadForms must be used within a LeadFormsProvider");
+  if (!ctx) return FALLBACK_LEAD_FORMS;
   return ctx;
 }

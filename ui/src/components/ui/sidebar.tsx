@@ -44,10 +44,20 @@ type SidebarContextProps = {
 
 const SidebarContext = React.createContext<SidebarContextProps | null>(null)
 
+const FALLBACK_SIDEBAR_CONTEXT: SidebarContextProps = {
+  state: "collapsed",
+  open: false,
+  setOpen: () => {},
+  openMobile: false,
+  setOpenMobile: () => {},
+  isMobile: false,
+  toggleSidebar: () => {},
+}
+
 function useSidebar() {
   const context = React.useContext(SidebarContext)
   if (!context) {
-    throw new Error("useSidebar must be used within a SidebarProvider.")
+    return FALLBACK_SIDEBAR_CONTEXT
   }
 
   return context
