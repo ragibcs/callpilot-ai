@@ -1,4 +1,4 @@
-"""Compatibility enum shim for Pipecat EndTaskReason."""
+"""Compatibility enum shim for Pipecat EndTaskReason and RealtimeFeedbackType."""
 
 from enum import StrEnum
 
@@ -13,3 +13,16 @@ class EndTaskReason(StrEnum):
     UNEXPECTED_ERROR = "unexpected_error"
     USER_HANGUP = "user_hangup"
     UNKNOWN = "unknown"
+
+
+class RealtimeFeedbackType(StrEnum):
+    USER_TRANSCRIPTION = "user_transcription"
+    BOT_TEXT = "bot_text"
+    FUNCTION_CALL_START = "function_call_start"
+    FUNCTION_CALL_END = "function_call_end"
+    TTFB_METRIC = "ttfb_metric"
+    PROCESSING_METRIC = "processing_metric"
+    NODE_TRANSITION = "node_transition"
+    LATENCY_MEASURED = "latency_measured"
+    PIPELINE_ERROR = "pipeline_error"
+    SYSTEM = "system"
