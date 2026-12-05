@@ -30,6 +30,17 @@ class BaseDBClient:
                     )
                 yield session
 
+    @asynccontextmanager
+    async def superadmin_session(self) -> AsyncIterator[AsyncSession]:
+        """Open a DB session explicitly flagged as superadmin for cross-tenant platform queries."""
+        async with self.async_session() as session:
+            async with session.begin():
+                if session.bind and session.bind.dialect.name == "postgresql":
+                    await session.execute(
+                        text("SELECT set_config('app.is_superadmin', 'true', true)")
+                    )
+                yield session
+
     async def execute_raw_query(
         self, query: str, params: Dict[str, Any] = None
     ) -> List[Dict[str, Any]]:

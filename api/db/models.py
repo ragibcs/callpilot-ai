@@ -2035,6 +2035,21 @@ class KBFAQModel(Base):
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
 
 
+class KBFaqSuggestionModel(Base):
+    __tablename__ = "kb_faq_suggestions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(
+        Integer, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    question = Column(Text, nullable=False)
+    suggested_answer = Column(Text, nullable=False)
+    source_call_uuid = Column(String(64), nullable=True)
+    language = Column(String(16), nullable=False, default="bn", server_default=text("'bn'"))
+    status = Column(String(32), nullable=False, default="pending", server_default=text("'pending'"))
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC))
+
+
 class DNCNumberModel(Base):
     __tablename__ = "dnc_numbers"
 

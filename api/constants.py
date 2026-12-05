@@ -290,4 +290,37 @@ FORCE_TURN_RELAY = os.getenv("FORCE_TURN_RELAY", "false").lower() == "true"
 OSS_JWT_SECRET = os.getenv("OSS_JWT_SECRET", "change-me-in-production")
 OSS_JWT_EXPIRY_HOURS = int(os.getenv("OSS_JWT_EXPIRY_HOURS", "720"))  # 30 days
 
+# Transactional SMTP Email (Password Reset & Alerts)
+SMTP_HOST = os.getenv("SMTP_HOST", "")
+SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
+SMTP_USER = os.getenv("SMTP_USER", "")
+SMTP_PASS = os.getenv("SMTP_PASS", "")
+SMTP_FROM = os.getenv("SMTP_FROM", "noreply@callpilot.ai")
+SMTP_USE_TLS = os.getenv("SMTP_USE_TLS", "true").lower() == "true"
+
 TUNER_BASE_URL = os.getenv("TUNER_BASE_URL", "https://api.usetuner.ai")
+
+
+def validate_production_secrets(
+    *,
+    environment: str | None = None,
+    jwt_secret: str | None = None,
+    encryption_key: str | None = None,
+) -> None:
+    """Fail fast on startup in non-local/test environments if critical secrets are insecure."""
+    env_val = (environment if environment is not None else ENVIRONMENT).strip().lower()
+    if env_val in {"local", "test", "testing"}:
+        return
+    jwt_val = jwt_secret if jwt_secret is not None else OSS_JWT_SECRET
+    enc_val = encryption_key if encryption_key is not None else CREDENTIAL_ENCRYPTION_KEY
+    if not jwt_val or jwt_val == "change-me-in-production":
+        raise RuntimeError(
+            "OSS_JWT_SECRET must be set to a strong random value when ENVIRONMENT is not local/test."
+        )
+    if not enc_val:
+        raise RuntimeError(
+            "CREDENTIAL_ENCRYPTION_KEY must be set when ENVIRONMENT is not local/test."
+        )
+
+
+validate_production_secrets()
