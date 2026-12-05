@@ -3220,3 +3220,21 @@ else:
             )
             return TextType
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+# CallPilot / Dograh compatibility frames
+@dataclass
+class FunctionCallsFromLLMInfoFrame(DataFrame):
+    function_calls: list = field(default_factory=list)
+
+
+@dataclass
+class NodeTransitionStartedFrame(SystemFrame):
+    node_id: str = ""
+    metadata: dict = field(default_factory=dict)
+
+
+@dataclass
+class SpeechBoundaryFrame(DataFrame):
+    boundary_type: str = ""
+    text: str = ""

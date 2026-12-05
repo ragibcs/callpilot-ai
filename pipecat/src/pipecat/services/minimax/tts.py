@@ -564,3 +564,6 @@ class MiniMaxHttpTTSService(TTSService):
         if mode is None and self._settings.text_normalization:
             mode = "basic"
         return mode
+
+class MiniMaxSentenceAudio(dict): pass
+class MiniMaxSynthesisOutcome(dict): pass

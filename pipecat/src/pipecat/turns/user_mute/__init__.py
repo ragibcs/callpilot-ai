@@ -19,3 +19,13 @@ __all__ = [
     "FunctionCallUserMuteStrategy",
     "MuteUntilFirstBotCompleteUserMuteStrategy",
 ]
+
+
+class CallbackUserMuteStrategy:
+    """Compatibility shim for Dograh's CallbackUserMuteStrategy."""
+
+    def __init__(self, *args, **kwargs):
+        self._callback = kwargs.get("should_mute_callback") or (args[0] if args else None)
+
+    async def process_frame(self, frame):
+        return False
