@@ -567,3 +567,10 @@ class MiniMaxHttpTTSService(TTSService):
 
 class MiniMaxSentenceAudio(dict): pass
 class MiniMaxSynthesisOutcome(dict): pass
+
+try:
+    MiniMaxTTSService = MiniMaxHttpTTSService
+except NameError:
+    class MiniMaxTTSService:
+        def __init__(self, *args, **kwargs):
+            pass
