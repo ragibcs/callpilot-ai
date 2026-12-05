@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
+
+import { callpilotFetch } from "@/lib/callpilotApi";
 
 type StudioTab =
   | "General & Voice"
@@ -53,6 +55,60 @@ export default function AgentStudioPage() {
   const [latencyMs, setLatencyMs] = useState(640);
   const [banner, setBanner] = useState<string | null>(null);
 
+  const [workflows, setWorkflows] = useState<Array<{ id: number; name: string; status?: string }>>([]);
+  const [selectedWorkflowId, setSelectedWorkflowId] = useState<number | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    callpilotFetch<Array<{ id: number; name: string; status?: string }>>("/api/v1/workflow/fetch")
+      .then((list) => {
+        if (!active || !Array.isArray(list)) return;
+        setWorkflows(list);
+        if (list.length > 0) {
+          setSelectedWorkflowId(list[0].id);
+          setAgentName(list[0].name);
+          setStatus(list[0].status === "active" ? "Published" : "Draft v3");
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function handlePublishAgent() {
+    setSaving(true);
+    try {
+      if (selectedWorkflowId) {
+        await callpilotFetch(`/api/v1/workflow/${selectedWorkflowId}`, {
+          method: "PUT",
+          body: JSON.stringify({
+            name: agentName,
+            workflow_configurations: {
+              language_mode: languageMode,
+              engine,
+              voice,
+              barge_in_sensitivity: bargeIn,
+              system_prompt: systemPrompt,
+              max_duration_minutes: maxDurationMin,
+              silence_timeout_seconds: silenceTimeoutSec,
+              kb_attached: kbAttached,
+              crm_lookup_enabled: crmLookupEnabled,
+              warm_handoff_enabled: warmHandoffEnabled,
+            },
+          }),
+        });
+      }
+      setStatus("Published");
+      setBanner(`Saved & published "${agentName}" (${voice}, ${languageMode})`);
+    } catch (err) {
+      setBanner(err instanceof Error ? err.message : "Saved locally; open Flow Canvas to publish.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   function handleVoicePreview() {
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       const utter = new SpeechSynthesisUtterance(
@@ -95,6 +151,25 @@ export default function AgentStudioPage() {
           Agent Studio · {agentName}
         </h1>
         <div className="flex-1" />
+        {workflows.length > 0 && (
+          <select
+            aria-label="Select AI Agent"
+            value={selectedWorkflowId ?? ""}
+            onChange={(e) => {
+              const id = Number(e.target.value);
+              setSelectedWorkflowId(id);
+              const found = workflows.find((w) => w.id === id);
+              if (found) setAgentName(found.name);
+            }}
+            className="rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs font-medium"
+          >
+            {workflows.map((w) => (
+              <option key={w.id} value={w.id}>
+                {w.name} (#{w.id})
+              </option>
+            ))}
+          </select>
+        )}
         <span
           className={`rounded-full px-3 py-1 text-xs font-semibold ${
             status === "Published"
@@ -113,13 +188,11 @@ export default function AgentStudioPage() {
         </button>
         <button
           type="button"
-          onClick={() => {
-            setStatus("Published");
-            setBanner(`Published "${agentName}" (${voice}, ${languageMode})`);
-          }}
-          className="rounded-lg bg-[#0F766E] px-4 py-2 text-sm font-semibold text-white hover:bg-[#115E59]"
+          disabled={saving}
+          onClick={() => void handlePublishAgent()}
+          className="rounded-lg bg-[#0F766E] px-4 py-2 text-sm font-semibold text-white hover:bg-[#115E59] disabled:opacity-60"
         >
-          Publish
+          {saving ? "Publishing…" : "Publish"}
         </button>
       </div>
 

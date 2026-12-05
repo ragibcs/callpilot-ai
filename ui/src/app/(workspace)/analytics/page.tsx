@@ -35,7 +35,8 @@ export default function AnalyticsPage() {
   useEffect(() => {
     let active = true;
     setLoading(true);
-    callpilotFetch<AnalyticsData>("/api/v1/analytics/overview")
+    const rangeParam = range === "Today" ? "24h" : range === "Last 7 days" ? "7d" : "30d";
+    callpilotFetch<AnalyticsData>(`/api/v1/analytics/overview?range=${rangeParam}`)
       .then((res) => active && setData(res))
       .catch(
         (err) =>

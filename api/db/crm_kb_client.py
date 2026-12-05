@@ -12,6 +12,7 @@ from api.db.models import (
     CustomerNoteModel,
     DNCNumberModel,
     KBFAQModel,
+    KBFaqSuggestionModel,
     TicketModel,
 )
 from api.utils.phone import normalize_phone_e164
@@ -98,6 +99,109 @@ class CRMKBComplianceClient(BaseDBClient):
                 )
             )
             return res.scalar_one_or_none()
+
+    async def anonymize_customer(
+        self, organization_id: int, customer_id: int
+    ) -> Optional[tuple[CustomerModel, str]]:
+        """PDPA right-to-erasure: scrub PII, mask phone, and add original phone to DND."""
+        async with self.tenant_session(organization_id) as session:
+            res = await session.execute(
+                select(CustomerModel).where(
+                    CustomerModel.organization_id == organization_id,
+                    CustomerModel.id == customer_id,
+                )
+            )
+            cust = res.scalar_one_or_none()
+            if cust is None:
+                return None
+            original_phone = cust.phone_e164
+            cust.name = "Anonymized"
+            cust.email = None
+            cust.phone_e164 = f"+880000{cust.id:07d}"
+            cust.tags = ["PDPA_ANONYMIZED"]
+            cust.custom_fields = {}
+
+            dnd_res = await session.execute(
+                select(DNCNumberModel).where(
+                    DNCNumberModel.organization_id == organization_id,
+                    DNCNumberModel.phone_e164 == original_phone,
+                )
+            )
+            if dnd_res.scalar_one_or_none() is None:
+                session.add(
+                    DNCNumberModel(
+                        organization_id=organization_id,
+                        phone_e164=original_phone,
+                        source="PDPA_ERASURE",
+                        reason="Customer requested PDPA anonymization",
+                    )
+                )
+            await session.flush()
+            await session.refresh(cust)
+            return cust, original_phone
+
+    async def list_faq_suggestions(
+        self, organization_id: int, *, status: str = "pending"
+    ) -> list[KBFaqSuggestionModel]:
+        async with self.tenant_session(organization_id) as session:
+            res = await session.execute(
+                select(KBFaqSuggestionModel)
+                .where(
+                    KBFaqSuggestionModel.organization_id == organization_id,
+                    KBFaqSuggestionModel.status == status,
+                )
+                .order_by(desc(KBFaqSuggestionModel.created_at))
+            )
+            return list(res.scalars().all())
+
+    async def create_faq_suggestion(
+        self,
+        organization_id: int,
+        *,
+        question: str,
+        suggested_answer: str,
+        source_call_uuid: Optional[str] = None,
+        language: str = "bn",
+    ) -> KBFaqSuggestionModel:
+        async with self.tenant_session(organization_id) as session:
+            row = KBFaqSuggestionModel(
+                organization_id=organization_id,
+                question=question,
+                suggested_answer=suggested_answer,
+                source_call_uuid=source_call_uuid,
+                language=language,
+                status="pending",
+            )
+            session.add(row)
+            await session.flush()
+            await session.refresh(row)
+            return row
+
+    async def approve_faq_suggestion(
+        self, organization_id: int, suggestion_id: int
+    ) -> Optional[KBFAQModel]:
+        async with self.tenant_session(organization_id) as session:
+            res = await session.execute(
+                select(KBFaqSuggestionModel).where(
+                    KBFaqSuggestionModel.organization_id == organization_id,
+                    KBFaqSuggestionModel.id == suggestion_id,
+                )
+            )
+            suggestion = res.scalar_one_or_none()
+            if suggestion is None:
+                return None
+            suggestion.status = "approved"
+            faq = KBFAQModel(
+                organization_id=organization_id,
+                question=suggestion.question,
+                answer=suggestion.suggested_answer,
+                language=suggestion.language or "bn-BD",
+                category="AI_SUGGESTED",
+            )
+            session.add(faq)
+            await session.flush()
+            await session.refresh(faq)
+            return faq
 
     async def create_ticket(
         self,

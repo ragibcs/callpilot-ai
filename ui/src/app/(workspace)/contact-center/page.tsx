@@ -72,14 +72,14 @@ export default function LiveContactCenterPage() {
 
   useEffect(() => {
     let active = true;
-    callpilotFetch<{ items?: QueueItem[] } | QueueItem[]>("/api/v1/contact-center/queues")
+    callpilotFetch<QueueItem[]>("/api/v1/cc/queues")
       .then((res) => {
         if (!active) return;
-        const list = Array.isArray(res) ? res : res.items ?? [];
+        const list = Array.isArray(res) ? res : [];
         setQueueItems(list);
       })
       .catch(() => {
-        // Queue API may be empty when no live FreeSWITCH calls are waiting
+        // Queue list may be empty initially
       });
     return () => {
       active = false;
@@ -117,8 +117,8 @@ export default function LiveContactCenterPage() {
   const updatePresence = useCallback(async (next: "READY" | "BREAK" | "ACW") => {
     setAgentStatus(next);
     try {
-      await callpilotFetch("/api/v1/contact-center/agents/status", {
-        method: "POST",
+      await callpilotFetch("/api/v1/cc/agents/me/state", {
+        method: "PATCH",
         body: JSON.stringify({ status: next === "BREAK" ? "NOT_READY" : next }),
       });
     } catch {
@@ -459,7 +459,16 @@ export default function LiveContactCenterPage() {
               />
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
+                  if (activeCall?.callUuid) {
+                    await callpilotFetch(`/api/v1/cc/calls/${activeCall.callUuid}/wrap-up`, {
+                      method: "POST",
+                      body: JSON.stringify({
+                        disposition_code: disposition,
+                        notes: wrapNotes || undefined,
+                      }),
+                    }).catch(() => {});
+                  }
                   completeWrapUp();
                   setWrapNotes("");
                 }}

@@ -83,7 +83,7 @@ export default function KnowledgeBasePage() {
     try {
       const form = new FormData();
       form.append("file", file);
-      await callpilotFetch("/api/v1/knowledge-base/documents", {
+      await callpilotFetch("/api/v1/knowledge-base/local-upload", {
         method: "POST",
         body: form,
       });

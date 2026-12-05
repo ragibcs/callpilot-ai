@@ -17,9 +17,10 @@ interface OverviewMetrics {
 }
 
 interface RecentCallRow {
-  id: string;
-  caller_phone?: string;
-  to_phone?: string;
+  id: number | string;
+  call_uuid?: string;
+  caller_e164?: string;
+  callee_e164?: string;
   handler_type?: string;
   agent_name?: string | null;
   duration_seconds?: number;
@@ -236,7 +237,7 @@ export default function CallPilotDashboardPage() {
                     {c.handler_type || "Call"}
                   </span>
                   <span className="truncate font-mono text-xs">
-                    {c.caller_phone || c.to_phone || "Unknown"} · {formatDuration(c.duration_seconds)}
+                    {c.caller_e164 || c.callee_e164 || "Unknown"} · {formatDuration(c.duration_seconds)}
                   </span>
                 </div>
               ))
@@ -374,7 +375,7 @@ export default function CallPilotDashboardPage() {
                   recentCalls.map((call) => (
                     <tr key={call.id} className="hover:bg-[#F8FAFC]">
                       <td className="px-3 py-2.5 font-mono text-[13px]">
-                        {call.caller_phone || call.to_phone || "—"}
+                        {call.caller_e164 || call.callee_e164 || "—"}
                       </td>
                       <td className="px-3 py-2.5">{call.agent_name || call.handler_type || "AI"}</td>
                       <td className="px-3 py-2.5 font-mono text-[13px]">

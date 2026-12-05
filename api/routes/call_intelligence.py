@@ -1,7 +1,10 @@
 """Live DB-backed Call Intelligence, Audited Recording Download, BTRC CDR Export & Analytics API."""
 
+from datetime import datetime
+from typing import AsyncIterator
+
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from api.db import db_client
@@ -12,6 +15,7 @@ from api.services.intelligence.insights import (
     extract_call_insights,
     format_btrc_cdr_csv,
 )
+from api.services.storage import storage_fs
 
 router = APIRouter(tags=["call-intelligence"])
 
@@ -51,6 +55,7 @@ async def list_calls(
             "sentiment": r.sentiment,
             "outcome": r.outcome,
             "started_at": r.started_at,
+            "transcript": r.transcript_json or [],
         }
         for r in rows
     ]
@@ -111,7 +116,14 @@ async def get_audited_recording_url(
         require_roles(Role.AGENT, Role.SUPERVISOR, Role.ORG_ADMIN, Role.ANALYST, Role.SUPER_ADMIN)
     ),
 ):
-    s3_key = f"{ctx.organization_id}/recordings/{call_uuid}.wav"
+    cdr = await db_client.get_cdr_by_uuid(ctx.organization_id, call_uuid)
+    if cdr is None:
+        raise HTTPException(status_code=404, detail="Call recording not found for this organization")
+
+    s3_key = cdr.recording_s3_key or f"{ctx.organization_id}/recordings/{call_uuid}.wav"
+    expires = 900
+    signed_url = await storage_fs.aget_signed_url(s3_key, expiration=expires, use_internal_endpoint=False)
+
     await db_client.create_audit_log(
         ctx.organization_id,
         actor_user_id=ctx.user.id,
@@ -125,33 +137,19 @@ async def get_audited_recording_url(
     return {
         "call_uuid": call_uuid,
         "s3_key": s3_key,
-        "expires_in_seconds": 900,
+        "url": signed_url,
+        "expires_in_seconds": expires,
     }
 
 
-@router.get("/calls/export/btrc-csv", response_class=PlainTextResponse)
+@router.get("/calls/export/btrc-csv")
 async def export_btrc_cdr_csv(
+    from_date: datetime | None = Query(default=None),
+    to_date: datetime | None = Query(default=None),
     ctx: AuthContext = Depends(
         require_roles(Role.ORG_ADMIN, Role.SUPERVISOR, Role.ANALYST, Role.SUPER_ADMIN)
     ),
 ):
-    cdrs = await db_client.list_cdrs(ctx.organization_id, limit=200)
-    rows = [
-        {
-            "call_uuid": r.call_uuid,
-            "direction": r.direction,
-            "caller_e164": r.caller_e164,
-            "callee_e164": r.callee_e164,
-            "handler_type": r.handler_type,
-            "duration_seconds": r.duration_seconds,
-            "started_at": r.started_at,
-            "retention_until": r.retention_until,
-            "disclosure_played": r.disclosure_played,
-            "outcome": r.outcome,
-            "sentiment": r.sentiment,
-        }
-        for r in cdrs
-    ]
     await db_client.create_audit_log(
         ctx.organization_id,
         actor_user_id=ctx.user.id,
@@ -159,16 +157,66 @@ async def export_btrc_cdr_csv(
         action="export.btrc_cdr",
         resource_type="call_detail_records",
         resource_id=str(ctx.organization_id),
-        metadata_json={"row_count": len(rows)},
+        metadata_json={
+            "from_date": from_date.isoformat() if from_date else None,
+            "to_date": to_date.isoformat() if to_date else None,
+        },
         ip_address=ctx.ip_address,
     )
-    return format_btrc_cdr_csv(rows)
+
+    async def _stream_csv() -> AsyncIterator[str]:
+        page_size = 500
+        offset = 0
+        first_page = True
+        while True:
+            cdrs = await db_client.list_cdrs(
+                ctx.organization_id,
+                limit=page_size,
+                offset=offset,
+                from_date=from_date,
+                to_date=to_date,
+            )
+            rows = [
+                {
+                    "call_uuid": r.call_uuid,
+                    "direction": r.direction,
+                    "caller_e164": r.caller_e164,
+                    "callee_e164": r.callee_e164,
+                    "handler_type": r.handler_type,
+                    "duration_seconds": r.duration_seconds,
+                    "started_at": r.started_at,
+                    "retention_until": r.retention_until,
+                    "disclosure_played": r.disclosure_played,
+                    "outcome": r.outcome,
+                    "sentiment": r.sentiment,
+                }
+                for r in cdrs
+            ]
+            csv_chunk = format_btrc_cdr_csv(rows)
+            if first_page:
+                yield csv_chunk
+                first_page = False
+            else:
+                # Strip header line on subsequent pages
+                lines = csv_chunk.splitlines(keepends=True)
+                if len(lines) > 1:
+                    yield "".join(lines[1:])
+            if len(cdrs) < page_size:
+                break
+            offset += page_size
+
+    return StreamingResponse(
+        _stream_csv(),
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="callpilot-btrc-cdr.csv"'},
+    )
 
 
 @router.get("/analytics/overview")
 async def analytics_overview(
+    range: str = Query(default="30d"),
     ctx: AuthContext = Depends(
         require_roles(Role.ORG_ADMIN, Role.SUPERVISOR, Role.ANALYST, Role.AGENT, Role.SUPER_ADMIN)
     ),
 ):
-    return await db_client.get_analytics_overview(ctx.organization_id)
+    return await db_client.get_analytics_overview(ctx.organization_id, range_key=range)

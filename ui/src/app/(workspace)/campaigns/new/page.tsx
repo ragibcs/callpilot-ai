@@ -21,30 +21,50 @@ export default function NewCampaignWizardPage() {
   const [error, setError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
+  const [parsedPhones, setParsedPhones] = useState<string[]>([]);
+
   function parseCsvFile(file: File) {
     setFileName(file.name);
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onload = async () => {
       const text = String(reader.result || "");
       const lines = text
         .split(/\r?\n/)
         .map((l) => l.trim())
         .filter(Boolean);
       const dataRows = lines.length > 1 ? lines.slice(1) : [];
-      let valid = 0;
-      let invalid = 0;
-      for (const row of dataRows) {
-        const firstCol = row.split(",")[0]?.trim() || "";
-        if (/^(\+?8801[3-9]\d{8}|01[3-9]\d{8})$/.test(firstCol.replace(/[\s-]/g, ""))) {
-          valid += 1;
-        } else {
-          invalid += 1;
+      const phones = dataRows
+        .map((row) => row.split(",")[0]?.trim() || "")
+        .filter(Boolean);
+      setParsedPhones(phones);
+
+      try {
+        const preflight = await callpilotFetch<{
+          eligible_count: number;
+          invalid_count: number;
+          dnd_excluded_count: number;
+          missing_consent_count: number;
+        }>("/api/v1/campaigns/preflight", {
+          method: "POST",
+          body: JSON.stringify({ phones, use_db_compliance: true }),
+        });
+        setValidCount(preflight.eligible_count);
+        setInvalidCount(preflight.invalid_count);
+        setDndExcluded(preflight.dnd_excluded_count);
+        setNoConsent(preflight.missing_consent_count);
+      } catch {
+        let valid = 0;
+        let invalid = 0;
+        for (const p of phones) {
+          if (/^(\+?8801[3-9]\d{8}|01[3-9]\d{8})$/.test(p.replace(/[\s-]/g, ""))) {
+            valid += 1;
+          } else {
+            invalid += 1;
+          }
         }
+        setValidCount(valid);
+        setInvalidCount(invalid);
       }
-      setValidCount(valid);
-      setInvalidCount(invalid);
-      setDndExcluded(0);
-      setNoConsent(0);
     };
     reader.readAsText(file);
   }
@@ -54,14 +74,31 @@ export default function NewCampaignWizardPage() {
     setError(null);
     setResultMsg(null);
     try {
-      await callpilotFetch("/api/v1/campaigns", {
+      if (parsedPhones.length > 0) {
+        const preflight = await callpilotFetch<{
+          eligible_count: number;
+          dnd_excluded_count: number;
+          missing_consent_count: number;
+        }>("/api/v1/campaigns/preflight", {
+          method: "POST",
+          body: JSON.stringify({ phones: parsedPhones, use_db_compliance: true }),
+        });
+        setValidCount(preflight.eligible_count);
+        setDndExcluded(preflight.dnd_excluded_count);
+        setNoConsent(preflight.missing_consent_count);
+      }
+      await callpilotFetch("/api/v1/campaign/create", {
         method: "POST",
         body: JSON.stringify({
           name,
-          agent_name: agentName,
-          calling_window: callingWindow,
-          max_retries: maxRetries,
-          retry_interval_minutes: retryIntervalMin,
+          workflow_id: 1,
+          source_type: "csv",
+          source_id: fileName || "inline-upload.csv",
+          retry_config: {
+            enabled: maxRetries > 0,
+            max_retries: maxRetries,
+            retry_delay_seconds: retryIntervalMin * 60,
+          },
         }),
       });
       setResultMsg(`Campaign "${name}" scheduled with server-side DND & PDPA enforcement.`);
