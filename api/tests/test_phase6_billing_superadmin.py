@@ -46,7 +46,49 @@ def test_bdt_vat_mushak_and_local_quota():
 
 def test_sslcommerz_and_bkash_webhook_signature_verification(monkeypatch):
     monkeypatch.setenv("SSLCOMMERZ_STORE_PASSWD", "sandbox_pass_123")
+    monkeypatch.setenv("BKASH_APP_KEY", "bk_key")
     monkeypatch.setenv("BKASH_APP_SECRET", "bkash_secret_456")
+    monkeypatch.setenv("BKASH_USERNAME", "bk_user")
+    monkeypatch.setenv("BKASH_PASSWORD", "bk_pass")
+
+    ssl_tx = SimpleNamespace(
+        id=1,
+        organization_id=1,
+        gateway="sslcommerz",
+        external_tx_id="TX-BD-001",
+        plan_code="starter",
+        currency="BDT",
+        amount_bdt=17135,
+        status="PENDING",
+    )
+    bk_tx = SimpleNamespace(
+        id=2,
+        organization_id=1,
+        gateway="bkash",
+        external_tx_id="TX-BK-002",
+        gateway_payment_id="PAY-BK-2",
+        plan_code="starter",
+        currency="BDT",
+        amount_bdt=17135,
+        status="PENDING",
+    )
+
+    async def fake_get_tx(*, external_tx_id=None, gateway_payment_id=None):
+        if external_tx_id == "TX-BD-001":
+            return ssl_tx
+        if gateway_payment_id == "PAY-BK-2":
+            return bk_tx
+        return None
+
+    async def fake_finalize(external_tx_id, **_kwargs):
+        tx = ssl_tx if external_tx_id == "TX-BD-001" else bk_tx
+        tx.status = "VERIFIED"
+        return tx, SimpleNamespace(id=tx.id), False
+
+    mock_db = SimpleNamespace(
+        get_payment_tx_by_gateway_or_external_id=AsyncMock(side_effect=fake_get_tx),
+        finalize_verified_payment_tx=AsyncMock(side_effect=fake_finalize),
+    )
 
     client = TestClient(_app_for(Role.ORG_ADMIN))
 
@@ -57,29 +99,43 @@ def test_sslcommerz_and_bkash_webhook_signature_verification(monkeypatch):
         "verify_key": "amount,tran_id,val_id",
     }
     payload["verify_sign"] = sign_sslcommerz_payload(payload, "sandbox_pass_123")
-    assert client.post("/api/v1/billing/webhooks/sslcommerz", json=payload).status_code == 200
 
-    tampered = {**payload, "amount": "1.00"}
-    assert client.post("/api/v1/billing/webhooks/sslcommerz", json=tampered).status_code == 401
+    with patch("api.routes.billing_superadmin.db_client", mock_db):
+        assert client.post("/api/v1/billing/webhooks/sslcommerz", json=payload).status_code == 200
 
-    raw = b'{"agreementID":"AGR-1","status":"Completed"}'
-    sig = hmac.new(b"bkash_secret_456", raw, hashlib.sha256).hexdigest()
-    assert (
-        client.post(
-            "/api/v1/billing/webhooks/bkash",
-            content=raw,
-            headers={"X-Bkash-Signature": sig},
-        ).status_code
-        == 200
-    )
-    assert (
-        client.post(
-            "/api/v1/billing/webhooks/bkash",
-            content=raw,
-            headers={"X-Bkash-Signature": "bad-sig"},
-        ).status_code
-        == 401
-    )
+        tampered = {**payload, "amount": "1.00"}
+        assert client.post("/api/v1/billing/webhooks/sslcommerz", json=tampered).status_code == 401
+
+        assert (
+            client.post(
+                "/api/v1/billing/webhooks/bkash",
+                json={"paymentID": "UNKNOWN-PAY"},
+            ).status_code
+            == 404
+        )
+
+        async def fake_post(self, url, **_kwargs):
+            resp = SimpleNamespace()
+            if url.endswith("/token/grant"):
+                resp.json = lambda: {"id_token": "tok-1"}
+            elif url.endswith("/checkout/execute"):
+                resp.json = lambda: {
+                    "transactionStatus": "Completed",
+                    "trxID": "TRX-002",
+                    "amount": "17135",
+                    "currency": "BDT",
+                    "merchantInvoiceNumber": "TX-BK-002",
+                }
+            return resp
+
+        with patch("httpx.AsyncClient.post", new=fake_post):
+            assert (
+                client.post(
+                    "/api/v1/billing/webhooks/bkash",
+                    json={"paymentID": "PAY-BK-2"},
+                ).status_code
+                == 200
+            )
 
 
 def test_superadmin_suspend_and_audited_impersonation_rbac():

@@ -302,10 +302,19 @@ async def enforce_outbound_compliance(
             http_status=402,
             phone_e164=phone_e164,
         )
+    included_override = None
+    if callable(getattr(db, "get_subscription_plan", None)):
+        try:
+            plan_row = await db.get_subscription_plan(sub.plan_code)
+            if plan_row is not None:
+                included_override = int(plan_row.included_minutes)
+        except Exception:
+            pass
     quota_ok, quota_reason = check_local_quota(
         minutes_used=int(sub.minutes_used or 0),
         plan_code=sub.plan_code,
         status=getattr(sub, "status", "active"),
+        included_minutes_override=included_override,
     )
     if not quota_ok:
         raise OutboundComplianceError(

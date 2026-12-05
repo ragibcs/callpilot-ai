@@ -59,12 +59,21 @@ def verify_bkash_webhook(raw_body: bytes, signature_hex: str, app_secret: str) -
     return hmac.compare_digest(signature_hex.lower(), expected.lower())
 
 
-def check_local_quota(minutes_used: int, plan_code: str, status: str) -> tuple[bool, str]:
+def check_local_quota(
+    minutes_used: int,
+    plan_code: str,
+    status: str,
+    *,
+    included_minutes_override: int | None = None,
+) -> tuple[bool, str]:
     if status in {"suspended", "canceled"}:
         return False, f"Subscription is {status}"
-    plan = PLANS.get(plan_code)
-    if plan is None:
-        return False, "Unknown plan"
-    if minutes_used >= plan.included_minutes:
+    included = included_minutes_override
+    if included is None:
+        plan = PLANS.get(plan_code)
+        if plan is None:
+            return False, "Unknown plan"
+        included = plan.included_minutes
+    if minutes_used >= included:
         return False, "Monthly included minutes exhausted"
     return True, "ok"

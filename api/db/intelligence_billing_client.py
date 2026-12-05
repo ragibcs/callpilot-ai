@@ -3,7 +3,7 @@
 from datetime import UTC, datetime, timedelta
 from typing import Any, Optional
 
-from sqlalchemy import desc, func, select
+from sqlalchemy import desc, func, or_, select
 
 from api.db.base_client import BaseDBClient
 from api.db.models import (
@@ -13,6 +13,7 @@ from api.db.models import (
     OrganizationModel,
     OrgSubscriptionModel,
     PaymentTransactionModel,
+    SubscriptionPlanModel,
 )
 from api.services.billing.bd_gateways import PLANS, compute_bdt_invoice
 from api.services.intelligence.insights import MIN_BTRC_RETENTION_DAYS, compute_retention_until
@@ -239,6 +240,24 @@ class IntelligenceBillingClient(BaseDBClient):
                 "agent_performance": [],
             }
 
+    async def list_subscription_plans(self, *, active_only: bool = True) -> list[SubscriptionPlanModel]:
+        async with self.async_session() as session:
+            q = select(SubscriptionPlanModel).order_by(SubscriptionPlanModel.price_bdt.asc())
+            if active_only:
+                q = q.where(SubscriptionPlanModel.is_active.is_(True))
+            res = await session.execute(q)
+            return list(res.scalars().all())
+
+    async def get_subscription_plan(self, plan_code: str) -> Optional[SubscriptionPlanModel]:
+        async with self.async_session() as session:
+            res = await session.execute(
+                select(SubscriptionPlanModel).where(
+                    SubscriptionPlanModel.code == plan_code.lower(),
+                    SubscriptionPlanModel.is_active.is_(True),
+                )
+            )
+            return res.scalar_one_or_none()
+
     async def get_org_subscription(
         self, organization_id: int
     ) -> Optional[OrgSubscriptionModel]:
@@ -359,6 +378,195 @@ class IntelligenceBillingClient(BaseDBClient):
             await session.flush()
             await session.refresh(sub)
             return sub
+
+    async def create_pending_payment_tx(
+        self,
+        organization_id: int,
+        *,
+        gateway: str,
+        external_tx_id: str,
+        plan_code: str,
+        subtotal_bdt: int,
+        gateway_payment_id: Optional[str] = None,
+        currency: str = "BDT",
+    ) -> PaymentTransactionModel:
+        inv_math = compute_bdt_invoice(subtotal_bdt)
+        async with self.tenant_session(organization_id) as session:
+            tx = PaymentTransactionModel(
+                organization_id=organization_id,
+                gateway=gateway,
+                external_tx_id=external_tx_id,
+                gateway_payment_id=gateway_payment_id,
+                plan_code=plan_code,
+                currency=currency,
+                amount_bdt=inv_math["total_bdt"],
+                vat_bdt=inv_math["vat_bdt"],
+                status="PENDING",
+            )
+            session.add(tx)
+            await session.flush()
+            await session.refresh(tx)
+            return tx
+
+    async def get_payment_tx_by_gateway_or_external_id(
+        self,
+        *,
+        external_tx_id: Optional[str] = None,
+        gateway_payment_id: Optional[str] = None,
+    ) -> Optional[PaymentTransactionModel]:
+        """Look up a payment TX from unauthenticated gateway callback context using superadmin_session."""
+        predicates = []
+        if external_tx_id:
+            predicates.append(PaymentTransactionModel.external_tx_id == external_tx_id)
+        if gateway_payment_id:
+            predicates.append(PaymentTransactionModel.gateway_payment_id == gateway_payment_id)
+        if not predicates:
+            return None
+        async with self.superadmin_session() as session:
+            res = await session.execute(
+                select(PaymentTransactionModel).where(or_(*predicates))
+            )
+            return res.scalar_one_or_none()
+
+    async def mark_payment_tx_failed(
+        self, organization_id: int, external_tx_id: str, *, status: str = "FAILED"
+    ) -> Optional[PaymentTransactionModel]:
+        async with self.tenant_session(organization_id) as session:
+            res = await session.execute(
+                select(PaymentTransactionModel).where(
+                    PaymentTransactionModel.organization_id == organization_id,
+                    PaymentTransactionModel.external_tx_id == external_tx_id,
+                )
+            )
+            tx = res.scalar_one_or_none()
+            if tx is not None and tx.status == "PENDING":
+                tx.status = status
+                await session.flush()
+                await session.refresh(tx)
+            return tx
+
+    async def finalize_verified_payment_tx(
+        self,
+        external_tx_id: str,
+        *,
+        expected_gateway: str,
+        paid_amount_bdt: int,
+        currency: str = "BDT",
+        gateway_payment_id: Optional[str] = None,
+        mushak_bin: Optional[str] = None,
+    ) -> tuple[PaymentTransactionModel, InvoiceModel, bool]:
+        """Atomically verify & finalize a pending payment transaction inside tenant context.
+
+        Returns ``(tx, invoice, idempotent_replay)``. Raises ValueError on mismatch or unknown TX.
+        """
+        async with self.superadmin_session() as s:
+            tx_lookup = (
+                await s.execute(
+                    select(PaymentTransactionModel).where(
+                        PaymentTransactionModel.external_tx_id == external_tx_id
+                    )
+                )
+            ).scalar_one_or_none()
+            if tx_lookup is None:
+                raise ValueError(f"Unknown payment transaction: {external_tx_id}")
+            org_id = tx_lookup.organization_id
+
+        async with self.tenant_session(org_id) as session:
+            tx = (
+                await session.execute(
+                    select(PaymentTransactionModel)
+                    .where(
+                        PaymentTransactionModel.organization_id == org_id,
+                        PaymentTransactionModel.external_tx_id == external_tx_id,
+                    )
+                    .with_for_update()
+                )
+            ).scalar_one_or_none()
+            if tx is None:
+                raise ValueError(f"Unknown payment transaction: {external_tx_id}")
+            if tx.gateway != expected_gateway:
+                raise ValueError(
+                    f"Gateway mismatch for {external_tx_id}: expected {expected_gateway}, got {tx.gateway}"
+                )
+            if (currency or "").upper() != (tx.currency or "BDT").upper():
+                raise ValueError(
+                    f"Currency mismatch for {external_tx_id}: expected {tx.currency}, got {currency}"
+                )
+            if int(paid_amount_bdt) != int(tx.amount_bdt):
+                raise ValueError(
+                    f"Amount mismatch for {external_tx_id}: expected {tx.amount_bdt} BDT, got {paid_amount_bdt} BDT"
+                )
+
+            inv_number = f"CP-{org_id}-{external_tx_id}"
+            if tx.status == "VERIFIED":
+                existing_inv = (
+                    await session.execute(
+                        select(InvoiceModel).where(
+                            InvoiceModel.organization_id == org_id,
+                            InvoiceModel.invoice_number == inv_number,
+                        )
+                    )
+                ).scalar_one_or_none()
+                if existing_inv is None:
+                    subtotal = int(tx.amount_bdt) - int(tx.vat_bdt)
+                    existing_inv = InvoiceModel(
+                        organization_id=org_id,
+                        invoice_number=inv_number,
+                        mushak_bin=mushak_bin,
+                        subtotal_bdt=subtotal,
+                        vat_bdt=int(tx.vat_bdt),
+                        total_bdt=int(tx.amount_bdt),
+                        status="PAID",
+                    )
+                    session.add(existing_inv)
+                    await session.flush()
+                    await session.refresh(existing_inv)
+                return tx, existing_inv, True
+
+            if tx.status != "PENDING":
+                raise ValueError(f"Transaction {external_tx_id} cannot be verified from state {tx.status}")
+
+            tx.status = "VERIFIED"
+            if gateway_payment_id and not tx.gateway_payment_id:
+                tx.gateway_payment_id = gateway_payment_id
+
+            # Activate / upgrade organization subscription strictly from server-side tx.plan_code
+            sub = (
+                await session.execute(
+                    select(OrgSubscriptionModel).where(
+                        OrgSubscriptionModel.organization_id == org_id
+                    )
+                )
+            ).scalar_one_or_none()
+            if sub is None:
+                sub = OrgSubscriptionModel(
+                    organization_id=org_id,
+                    plan_code=tx.plan_code,
+                    status="active",
+                    gateway=tx.gateway,
+                )
+                session.add(sub)
+            else:
+                sub.plan_code = tx.plan_code
+                sub.status = "active"
+                sub.gateway = tx.gateway
+                sub.updated_at = datetime.now(UTC)
+
+            subtotal = int(tx.amount_bdt) - int(tx.vat_bdt)
+            inv = InvoiceModel(
+                organization_id=org_id,
+                invoice_number=inv_number,
+                mushak_bin=mushak_bin,
+                subtotal_bdt=subtotal,
+                vat_bdt=int(tx.vat_bdt),
+                total_bdt=int(tx.amount_bdt),
+                status="PAID",
+            )
+            session.add(inv)
+            await session.flush()
+            await session.refresh(tx)
+            await session.refresh(inv)
+            return tx, inv, False
 
     async def record_payment_and_invoice(
         self,

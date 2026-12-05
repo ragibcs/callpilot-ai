@@ -15,8 +15,8 @@ from api.constants import DEPLOYMENT_MODE, UI_APP_URL
 from api.db import db_client
 from api.db.models import UserModel
 from api.services.auth.depends import get_user, get_user_with_selected_organization
+from api.services.billing.bd_gateways import PLANS
 from api.services.call_concurrency import call_concurrency
-from api.services.mps_service_key_client import mps_service_key_client
 from api.services.reports import generate_usage_runs_report_csv
 from api.utils.artifacts import artifact_url
 from api.utils.recording_artifacts import has_recording_track
@@ -211,24 +211,30 @@ async def get_current_period_usage(user: UserModel = Depends(get_user)):
         raise HTTPException(status_code=500, detail=str(e))
 
 
-async def _oss_mps_credits_response(user: UserModel) -> MPSBillingCreditsResponse:
-    """Read the balance of the Dograh credential this organization actually uses."""
-    if not user.selected_organization_id:
-        raise HTTPException(status_code=400, detail="No organization selected")
-    service_key = await mps_service_key_client.find_runtime_service_key(
-        user.selected_organization_id
-    )
-    if not service_key:
-        # Fresh OSS installs have no models until they connect an account/BYOK.
+async def _local_credits_summary(organization_id: int) -> MPSBillingCreditsResponse:
+    """Compute local CallPilot AI subscription minute balance without external MPS calls."""
+    sub = await db_client.get_org_subscription(organization_id)
+    if sub is None:
         return MPSBillingCreditsResponse()
-    usage = await mps_service_key_client.check_service_key_usage(service_key)
-
-    total_used = float(usage.get("total_credits_used", 0.0))
-    total_remaining = float(usage.get("remaining_credits", 0.0))
+    plan = await db_client.get_subscription_plan(sub.plan_code)
+    included = (
+        int(plan.included_minutes)
+        if plan is not None
+        else PLANS.get(sub.plan_code, PLANS["starter"]).included_minutes
+    )
+    used = float(sub.minutes_used or 0)
+    remaining = max(0.0, float(included) - used)
     return MPSBillingCreditsResponse(
-        total_credits_used=total_used,
-        remaining_credits=total_remaining,
-        total_quota=total_used + total_remaining,
+        total_credits_used=used,
+        remaining_credits=remaining,
+        total_quota=float(included),
+        account=MPSBillingAccountResponse(
+            id=sub.id,
+            organization_id=organization_id,
+            billing_mode="local_subscription",
+            cached_balance_credits=remaining,
+            currency="BDT",
+        ),
     )
 
 
@@ -253,143 +259,11 @@ async def get_billing_credits(
         str, Query(description="IANA timezone for the selected calendar dates")
     ] = "UTC",
 ):
-    """Return per-key MPS credits (OSS) or the org's paginated billing ledger."""
-    try:
-        if DEPLOYMENT_MODE == "oss":
-            return await _oss_mps_credits_response(user)
-
-        if not user.selected_organization_id:
-            raise HTTPException(status_code=400, detail="No organization selected")
-
-        if start_date is not None and end_date is not None and start_date > end_date:
-            raise HTTPException(
-                status_code=422, detail="start_date must not follow end_date"
-            )
-        try:
-            zone = ZoneInfo(timezone)
-        except (ZoneInfoNotFoundError, ValueError):
-            # Some browsers report deprecated IANA aliases (e.g. "Asia/Calcutta")
-            # or otherwise unresolvable names. Degrade to UTC instead of failing
-            # the whole billing page.
-            logger.warning(
-                f"Unresolvable billing timezone {timezone!r}; falling back to UTC"
-            )
-            zone = UTC
-        try:
-            start_at = (
-                datetime.combine(start_date, time.min, zone).astimezone(UTC)
-                if start_date is not None
-                else None
-            )
-            end_at = (
-                datetime.combine(
-                    end_date + timedelta(days=1), time.min, zone
-                ).astimezone(UTC)
-                if end_date is not None
-                else None
-            )
-        except (ValueError, OverflowError):
-            raise HTTPException(
-                status_code=422, detail="Invalid billing date range"
-            ) from None
-
-        organization_id = user.selected_organization_id
-        ledger = await mps_service_key_client.get_credit_ledger(
-            organization_id=organization_id,
-            page=page,
-            limit=limit,
-            created_by=str(user.provider_id),
-            entry_type=entry_type,
-            start_date=start_at,
-            end_date=end_at,
-        )
-        account = ledger.get("account") or {}
-        ledger_entries = ledger.get("ledger_entries") or []
-        total_count = int(ledger.get("total_count") or len(ledger_entries))
-        response_limit = int(ledger.get("limit") or limit)
-        total_pages = int(
-            ledger.get("total_pages")
-            or ((total_count + response_limit - 1) // response_limit)
-        )
-        workflow_ids_by_run_id: dict[int, int] = {}
-        workflow_run_ids = {
-            workflow_run_id
-            for entry in ledger_entries
-            if (workflow_run_id := _optional_int(entry.get("workflow_run_id")))
-            is not None
-        }
-        for workflow_run_id in workflow_run_ids:
-            workflow_run = await db_client.get_workflow_run_by_id(workflow_run_id)
-            if (
-                workflow_run
-                and workflow_run.workflow
-                and workflow_run.workflow.organization_id == organization_id
-            ):
-                workflow_ids_by_run_id[workflow_run_id] = workflow_run.workflow_id
-
-        balance = float(account.get("cached_balance_credits") or 0.0)
-        total_debits = sum(
-            abs(float(entry.get("credits_delta") or 0.0))
-            for entry in ledger_entries
-            if float(entry.get("credits_delta") or 0.0) < 0
-        )
-        if ledger.get("total_debits_credits") is not None:
-            total_debits = float(ledger["total_debits_credits"])
-
-        return MPSBillingCreditsResponse(
-            total_credits_used=total_debits,
-            remaining_credits=balance,
-            total_quota=balance + total_debits,
-            account=MPSBillingAccountResponse(
-                id=int(account["id"]),
-                organization_id=organization_id,
-                billing_mode=str(account["billing_mode"]),
-                cached_balance_credits=balance,
-                currency=str(account.get("currency") or "USD"),
-            ),
-            ledger_entries=[
-                MPSCreditLedgerEntryResponse(
-                    id=int(entry["id"]),
-                    entry_type=str(entry["entry_type"]),
-                    origin=entry.get("origin"),
-                    credits_delta=float(entry.get("credits_delta") or 0.0),
-                    balance_after=float(entry.get("balance_after") or 0.0),
-                    amount_minor=entry.get("amount_minor"),
-                    amount_currency=entry.get("amount_currency"),
-                    payment_order_id=entry.get("payment_order_id"),
-                    metric_code=entry.get("metric_code"),
-                    correlation_id=entry.get("correlation_id"),
-                    aggregation_key=entry.get("aggregation_key"),
-                    usage_event_id=_optional_int(entry.get("usage_event_id")),
-                    workflow_run_id=_optional_int(entry.get("workflow_run_id")),
-                    workflow_id=(
-                        workflow_ids_by_run_id.get(
-                            _optional_int(entry.get("workflow_run_id"))
-                        )
-                        if entry.get("workflow_run_id") is not None
-                        else None
-                    ),
-                    billable_quantity=(
-                        float(entry["billable_quantity"])
-                        if entry.get("billable_quantity") is not None
-                        else None
-                    ),
-                    quantity_unit=entry.get("quantity_unit"),
-                    metadata=entry.get("metadata") or {},
-                    created_at=str(entry["created_at"]),
-                )
-                for entry in ledger_entries
-            ],
-            total_count=total_count,
-            page=int(ledger.get("page") or page),
-            limit=response_limit,
-            total_pages=total_pages,
-        )
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.error(f"Failed to fetch billing credits: {exc}")
-        raise HTTPException(status_code=500, detail=str(exc))
+    """Return local CallPilot AI minute quota summary (MPS credit ledger retired)."""
+    _ = page, limit, entry_type, start_date, end_date, timezone
+    if not user.selected_organization_id:
+        raise HTTPException(status_code=400, detail="No organization selected")
+    return await _local_credits_summary(user.selected_organization_id)
 
 
 @router.post(
@@ -399,43 +273,12 @@ async def get_billing_credits(
 async def create_mps_credit_purchase_url(
     user: UserModel = Depends(get_user_with_selected_organization),
 ):
-    """Create a checkout URL for purchasing organization credits."""
-    organization_id = user.selected_organization_id
-    assert organization_id is not None
-
-    try:
-        if DEPLOYMENT_MODE == "oss":
-            session = await mps_service_key_client.create_service_key_purchase_url(
-                organization_id
-            )
-        else:
-            session = await mps_service_key_client.create_credit_purchase_url(
-                organization_id=organization_id,
-                created_by=str(user.provider_id),
-                return_url=f"{UI_APP_URL.rstrip('/')}/billing",
-                billing_details={
-                    "source": "dograh_billing",
-                    "dograh_user_id": str(user.id),
-                    "dograh_provider_id": str(user.provider_id),
-                },
-            )
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.error(f"Failed to create MPS credit purchase URL: {exc}")
-        raise HTTPException(
-            status_code=502,
-            detail="Failed to create credit purchase URL",
-        )
-
-    checkout_url = session.get("checkout_url")
-    if not checkout_url:
-        logger.error(f"MPS checkout session response missing checkout_url: {session}")
-        raise HTTPException(
-            status_code=502,
-            detail="MPS checkout session response missing checkout_url",
-        )
-    return MPSCreditPurchaseUrlResponse(checkout_url=checkout_url)
+    """MPS credit checkout is retired; direct callers to CallPilot AI BDT checkout."""
+    _ = user
+    raise HTTPException(
+        status_code=410,
+        detail="External MPS billing has been removed; use POST /api/v1/billing/checkout",
+    )
 
 
 class BillingPaymentResponse(BaseModel):
@@ -454,68 +297,39 @@ class BillingPaymentsResponse(BaseModel):
 
 @router.get("/billing/payments", response_model=BillingPaymentsResponse)
 async def get_billing_payments(user: UserModel = Depends(get_user)):
-    """Paid credit top-ups, newest first, each with its tax invoice if any."""
-    if DEPLOYMENT_MODE == "oss":
-        raise HTTPException(
-            status_code=404, detail="Payments are not available in OSS mode"
-        )
+    """Return local CallPilot AI paid invoices newest first."""
     organization_id = user.selected_organization_id
     if not organization_id:
         raise HTTPException(status_code=400, detail="No organization selected")
-
-    try:
-        result = await mps_service_key_client.list_payments(
-            organization_id=organization_id, created_by=str(user.provider_id)
-        )
-        return BillingPaymentsResponse(**result)
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.error(f"Failed to list payments for org {organization_id}: {exc}")
-        raise HTTPException(status_code=502, detail="Could not load payments")
+    invoices = await db_client.list_invoices(organization_id)
+    return BillingPaymentsResponse(
+        payments=[
+            BillingPaymentResponse(
+                payment_order_id=inv.id,
+                paid_at=inv.issued_at.isoformat() if inv.issued_at else "",
+                amount_minor=int(inv.total_bdt) * 100,
+                currency="BDT",
+                invoice_number=inv.invoice_number,
+                invoice_status="issued" if inv.status == "PAID" else "pending",
+            )
+            for inv in invoices
+        ]
+    )
 
 
 @router.get(
     "/billing/invoices/{payment_order_id}/pdf",
     response_class=Response,
-    responses={200: {"content": {"application/pdf": {}}}},
+    responses={200: {"content": {"application/json": {}}}},
 )
 async def download_billing_invoice(
     payment_order_id: int, user: UserModel = Depends(get_user)
 ):
-    """Download a paid credit top-up's tax invoice as a PDF."""
-    if DEPLOYMENT_MODE == "oss":
-        raise HTTPException(
-            status_code=404, detail="Invoices are not available in OSS mode"
-        )
-    organization_id = user.selected_organization_id
-    if not organization_id:
-        raise HTTPException(status_code=400, detail="No organization selected")
-
-    try:
-        mps_response = await mps_service_key_client.get_invoice_pdf(
-            organization_id=organization_id,
-            payment_order_id=payment_order_id,
-            created_by=str(user.provider_id),
-        )
-    except HTTPException:
-        raise
-    except httpx.HTTPStatusError as exc:
-        if exc.response.status_code == 404:
-            raise HTTPException(status_code=404, detail="Invoice not found")
-        logger.error(f"Failed to fetch invoice for order {payment_order_id}: {exc}")
-        raise HTTPException(status_code=502, detail="Could not download invoice")
-    except Exception as exc:
-        logger.error(f"Failed to fetch invoice for order {payment_order_id}: {exc}")
-        raise HTTPException(status_code=502, detail="Could not download invoice")
-    return Response(
-        content=mps_response.content,
-        media_type="application/pdf",
-        headers={
-            "Content-Disposition": mps_response.headers.get(
-                "content-disposition", 'attachment; filename="invoice.pdf"'
-            )
-        },
+    """MPS PDF proxy retired; use /api/v1/billing/invoices for Mushak-6.3 VAT invoice data."""
+    _ = payment_order_id, user
+    raise HTTPException(
+        status_code=410,
+        detail="External MPS invoice proxy has been removed; use GET /api/v1/billing/invoices",
     )
 
 

@@ -140,19 +140,37 @@ def test_3_sslcommerz_form_ipn_and_duplicate_idempotency(monkeypatch):
     app.include_router(billing_router, prefix="/api/v1")
 
     seen_txs: dict[str, tuple] = {}
+    tx_row = SimpleNamespace(
+        id=1,
+        organization_id=10,
+        gateway="sslcommerz",
+        external_tx_id="TX-IDEMPOTENT-001",
+        plan_code="growth",
+        currency="BDT",
+        amount_bdt=45885,
+        status="PENDING",
+    )
 
-    async def fake_record_payment(org_id, *, gateway, external_tx_id, subtotal_bdt, mushak_bin=None):
-        if external_tx_id not in seen_txs:
+    async def fake_get_tx(*, external_tx_id=None, gateway_payment_id=None):
+        return tx_row if external_tx_id == "TX-IDEMPOTENT-001" else None
+
+    async def fake_finalize(external_tx_id, *, expected_gateway, paid_amount_bdt, currency="BDT", gateway_payment_id=None, mushak_bin=None):
+        assert expected_gateway == "sslcommerz"
+        assert int(paid_amount_bdt) == 45885
+        assert currency == "BDT"
+        replay = external_tx_id in seen_txs
+        if not replay:
+            tx_row.status = "VERIFIED"
             seen_txs[external_tx_id] = (
-                SimpleNamespace(id=1, external_tx_id=external_tx_id),
-                SimpleNamespace(id=1, invoice_number=f"CP-{org_id}-{external_tx_id}"),
+                tx_row,
+                SimpleNamespace(id=1, invoice_number=f"CP-10-{external_tx_id}"),
             )
-        return seen_txs[external_tx_id]
+        return seen_txs[external_tx_id][0], seen_txs[external_tx_id][1], replay
 
     form_fields = {
         "tran_id": "TX-IDEMPOTENT-001",
         "val_id": "VAL-999",
-        "amount": "15000",
+        "amount": "45885",
         "value_a": "10",
         "value_b": "growth",
         "verify_key": "amount,tran_id,val_id",
@@ -160,10 +178,13 @@ def test_3_sslcommerz_form_ipn_and_duplicate_idempotency(monkeypatch):
     form_fields["verify_sign"] = sign_sslcommerz_payload(form_fields, "test_store_pass")
 
     with (
-        patch("api.routes.billing_superadmin.db_client.upsert_org_subscription", new_callable=AsyncMock),
         patch(
-            "api.routes.billing_superadmin.db_client.record_payment_and_invoice",
-            side_effect=fake_record_payment,
+            "api.routes.billing_superadmin.db_client.get_payment_tx_by_gateway_or_external_id",
+            side_effect=fake_get_tx,
+        ),
+        patch(
+            "api.routes.billing_superadmin.db_client.finalize_verified_payment_tx",
+            side_effect=fake_finalize,
         ),
     ):
         client = TestClient(app)
