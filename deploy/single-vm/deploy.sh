@@ -7,7 +7,8 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ENV_FILE="$ROOT_DIR/api/.env"
 COMPOSE_FILE="$ROOT_DIR/deploy/single-vm/docker-compose.prod.yml"
-PUBLIC_URL="${PUBLIC_BASE_URL:-http://localhost}"
+HTTP_PORT="${HTTP_PORT:-8080}"
+PUBLIC_URL="${PUBLIC_BASE_URL:-http://localhost:${HTTP_PORT}}"
 
 if ! command -v docker >/dev/null 2>&1; then
   echo "ERROR: Docker is required on the VM." >&2
@@ -71,7 +72,7 @@ docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" up -d --build
 
 echo "Waiting for API health check..."
 for _ in $(seq 1 30); do
-  if curl -fsS "http://127.0.0.1/api/v1/health" >/dev/null 2>&1; then
+  if curl -fsS "http://127.0.0.1:${HTTP_PORT}/api/v1/health" >/dev/null 2>&1; then
     echo "CallPilot AI is live at ${PUBLIC_URL}"
     exit 0
   fi

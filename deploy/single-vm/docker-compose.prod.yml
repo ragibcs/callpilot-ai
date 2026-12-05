@@ -120,13 +120,13 @@ services:
 
   ui:
     build:
-      context: ../../ui
-      dockerfile: Dockerfile
+      context: ../..
+      dockerfile: ui/Dockerfile
       args:
-        NEXT_PUBLIC_BACKEND_URL: ${PUBLIC_BASE_URL:-http://localhost}
+        NEXT_PUBLIC_BACKEND_URL: ${PUBLIC_BASE_URL:-http://localhost:8080}
     restart: unless-stopped
     environment:
-      NEXT_PUBLIC_BACKEND_URL: ${PUBLIC_BASE_URL:-http://localhost}
+      NEXT_PUBLIC_BACKEND_URL: ${PUBLIC_BASE_URL:-http://localhost:8080}
     depends_on:
       api:
         condition: service_healthy
@@ -137,6 +137,7 @@ services:
     build:
       context: ../../telephony/freeswitch
       dockerfile: Dockerfile
+    profiles: ["telephony"]
     restart: unless-stopped
     environment:
       FREESWITCH_ESL_PASSWORD: ${FREESWITCH_ESL_PASSWORD:?FREESWITCH_ESL_PASSWORD required}
@@ -153,6 +154,7 @@ services:
 
   coturn:
     image: coturn/coturn:4.8.0
+    profiles: ["telephony"]
     restart: unless-stopped
     ports:
       - "3478:3478/udp"
@@ -164,15 +166,14 @@ services:
     image: nginx:alpine
     restart: unless-stopped
     ports:
-      - "80:80"
-      - "443:443"
+      - "${HTTP_PORT:-8080}:80"
+      - "${HTTPS_PORT:-8443}:443"
     volumes:
       - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
       - ../../certs:/etc/nginx/certs:ro
     depends_on:
       - api
       - ui
-      - freeswitch
     networks:
       - internal
 
