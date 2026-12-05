@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 210 40" fill="none">
+  <rect width="40" height="40" rx="10" fill="#0F766E"/>
+  <path d="M11 21a9 9 0 0 1 18 0" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round"/>
+  <rect x="9" y="20" width="4.5" height="9" rx="2.25" fill="#FFFFFF"/>
+  <rect x="26.5" y="20" width="4.5" height="9" rx="2.25" fill="#FFFFFF"/>
+  <path d="M16.5 22v5M20 19v11M23.5 22v5" stroke="#5EEAD4" stroke-width="2.4" stroke-linecap="round"/>
+  <circle cx="31.5" cy="9.5" r="3.5" fill="#4F46E5" stroke="#FFFFFF" stroke-width="1.5"/>
+  <text x="50" y="27" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="22" font-weight="700" letter-spacing="-0.4" fill="#0F172A">CallPilot</text>
+  <rect x="152" y="9" width="34" height="22" rx="11" fill="#EEF2FF"/>
+  <text x="169" y="24.5" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="13" font-weight="700" fill="#4F46E5">AI</text>
+</svg>
