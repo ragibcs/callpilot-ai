@@ -621,6 +621,8 @@ postgresql:
   auth:
     username: dograh    # also the initdb superuser (needed for CREATE EXTENSION)
     password: ""        # auto-generated and persisted across upgrades if empty
+    appUsername: callpilot_app
+    appPassword: ""     # auto-generated non-superuser app role (NOSUPERUSER NOBYPASSRLS)
     database: dograh
   persistence:
     size: 8Gi

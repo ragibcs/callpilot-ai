@@ -53,3 +53,14 @@ If these conflict, stop and ask. Never silently deviate.
 ## Deferred (do NOT build in MVP)
 Predictive dialer, omnichannel chat, native CRM OAuth connectors, voice cloning,
 real-time AI supervisor coaching, multi-region FreeSWITCH clustering, LiveKit.
+
+## Hardening mode (applies until the release gate is signed off)
+- Evidence over claims. Never write "verified" unless you ran it and pasted the command and output
+  into docs/evidence/<workstream>.md. Update docs/PROGRESS.md honestly, including what is NOT done.
+- Fix root causes. Every bug fix ships with a regression test that fails before the fix.
+- Security fixes come first, then correctness, then polish. Do not start polish while a
+  Critical or High finding is open.
+- Do not add features beyond the plan. Do not weaken or delete a test to make it pass.
+- One workstream at a time. Write docs/hardening/<ID>-plan.md, wait for my approval, then implement.
+- Tenant data safety: any change touching DB roles, RLS, migrations, or call control must be
+  tested against real PostgreSQL 17 using a NON-superuser application role.

@@ -20,6 +20,37 @@ metadata:
 type: Opaque
 stringData:
   password: {{ include "dograh.postgresPassword" . | quote }}
+  app-password: {{ include "dograh.postgresAppPassword" . | quote }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-postgresql-init
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "dograh.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgresql
+data:
+  01-callpilot-app-role.sh: |
+    #!/usr/bin/env bash
+    set -euo pipefail
+    APP_USER="${POSTGRES_APP_USER:-callpilot_app}"
+    APP_PASS="${POSTGRES_APP_PASSWORD:?POSTGRES_APP_PASSWORD must be set}"
+    ESCAPED_PASS="${APP_PASS//\'/\'\'}"
+    psql -v ON_ERROR_STOP=1 --username "${POSTGRES_USER}" --dbname "${POSTGRES_DB}" <<EOSQL
+    DO \$\$
+    BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${APP_USER}') THEN
+            CREATE ROLE "${APP_USER}" LOGIN PASSWORD '${ESCAPED_PASS}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+        END IF;
+    END
+    \$\$;
+    GRANT USAGE ON SCHEMA public TO "${APP_USER}";
+    GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO "${APP_USER}";
+    GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO "${APP_USER}";
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO "${APP_USER}";
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO "${APP_USER}";
+    EOSQL
 ---
 apiVersion: v1
 kind: Service
@@ -76,6 +107,13 @@ spec:
               value: {{ .Values.postgresql.auth.username | quote }}
             - name: POSTGRES_DB
               value: {{ .Values.postgresql.auth.database | quote }}
+            - name: POSTGRES_APP_USER
+              value: {{ .Values.postgresql.auth.appUsername | default "callpilot_app" | quote }}
+            - name: POSTGRES_APP_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Release.Name }}-postgresql
+                  key: app-password
             - name: POSTGRES_PASSWORD
               valueFrom:
                 secretKeyRef:
@@ -104,6 +142,13 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /var/lib/postgresql/data
+            - name: init-scripts
+              mountPath: /docker-entrypoint-initdb.d
+      volumes:
+        - name: init-scripts
+          configMap:
+            name: {{ .Release.Name }}-postgresql-init
+            defaultMode: 0755
   volumeClaimTemplates:
     - metadata:
         name: data

@@ -126,6 +126,18 @@ app = FastAPI(
 )
 
 
+@app.middleware("http")
+async def reset_rls_context_per_request(request: Request, call_next):
+    """Ensure every HTTP request starts and ends with a clean fail-closed DB RLS context."""
+    from api.db.base_client import reset_db_rls_context, set_db_rls_context
+
+    tokens = set_db_rls_context(None, is_superadmin=False)
+    try:
+        return await call_next(request)
+    finally:
+        reset_db_rls_context(tokens)
+
+
 @app.exception_handler(MPSUnavailableError)
 async def handle_mps_unavailable_error(
     _request: Request,

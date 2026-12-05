@@ -1,5 +1,5 @@
 # CallPilot AI — Single-VM Production Docker Compose Stack
-# Run from repo root:
+# Run from repo root via deploy/single-vm/deploy.sh or:
 #   docker compose -f deploy/single-vm/docker-compose.prod.yml --env-file api/.env up -d --build
 
 services:
@@ -8,8 +8,10 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-callpilot}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-callpilot_dev_pass}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD required}
       POSTGRES_DB: ${POSTGRES_DB:-callpilot}
+      POSTGRES_APP_USER: ${POSTGRES_APP_USER:-callpilot_app}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:?POSTGRES_APP_PASSWORD required}
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./postgres-init:/docker-entrypoint-initdb.d:ro
@@ -24,11 +26,11 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:-callpilot_redis_pass}", "--appendonly", "yes"]
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?REDIS_PASSWORD required}", "--appendonly", "yes"]
     volumes:
       - redis_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-callpilot_redis_pass}", "ping"]
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:?REDIS_PASSWORD required}", "ping"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -40,8 +42,8 @@ services:
     restart: unless-stopped
     command: server /data --console-address ":9001"
     environment:
-      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-minioadmin}
-      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-minioadmin}
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:?MINIO_ACCESS_KEY required}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:?MINIO_SECRET_KEY required}
     volumes:
       - minio_data:/data
     healthcheck:
@@ -63,6 +65,7 @@ services:
     environment:
       ENABLE_MPS: "false"
       AUTH_PROVIDER: "local"
+      DATABASE_MIGRATION_URL: ${DATABASE_MIGRATION_URL:?DATABASE_MIGRATION_URL required}
     command: ["alembic", "-c", "api/alembic.ini", "upgrade", "head"]
     depends_on:
       postgres:
@@ -83,6 +86,7 @@ services:
       ENABLE_MPS: "false"
       AUTH_PROVIDER: "local"
       CALLPILOT_ENV_FILE: "/app/api/.env"
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL required}
     volumes:
       - ../../api/.env:/app/api/.env
     depends_on:
@@ -113,6 +117,7 @@ services:
       ENABLE_MPS: "false"
       AUTH_PROVIDER: "local"
       CALLPILOT_RECORDINGS_DIR: "/var/spool/callpilot/recordings"
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL required}
     command: ["arq", "api.tasks.arq.WorkerSettings"]
     volumes:
       - freeswitch_recordings:/var/spool/callpilot/recordings
@@ -135,6 +140,7 @@ services:
     environment:
       ENABLE_MPS: "false"
       AUTH_PROVIDER: "local"
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL required}
     command: ["python", "-m", "api.services.campaign.runner"]
     depends_on:
       migrate:
@@ -156,9 +162,10 @@ services:
     environment:
       ENABLE_MPS: "false"
       AUTH_PROVIDER: "local"
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL required}
       FREESWITCH_ESL_HOST: "freeswitch"
       FREESWITCH_ESL_PORT: "${FREESWITCH_ESL_PORT:-8021}"
-      FREESWITCH_ESL_PASSWORD: "${FREESWITCH_ESL_PASSWORD:-ClueCon}"
+      FREESWITCH_ESL_PASSWORD: "${FREESWITCH_ESL_PASSWORD:?FREESWITCH_ESL_PASSWORD required}"
       CALLPILOT_RECORDINGS_DIR: "/var/spool/callpilot/recordings"
     command: ["python", "-m", "api.services.voice.freeswitch_esl_listener"]
     volumes:
@@ -196,7 +203,7 @@ services:
     profiles: ["telephony"]
     restart: unless-stopped
     environment:
-      FREESWITCH_ESL_PASSWORD: ${FREESWITCH_ESL_PASSWORD:-ClueCon}
+      FREESWITCH_ESL_PASSWORD: ${FREESWITCH_ESL_PASSWORD:?FREESWITCH_ESL_PASSWORD required}
       MINIO_ENDPOINT: http://minio:9000
     ports:
       - "5060:5060/udp"
@@ -215,7 +222,7 @@ services:
     command:
       - "-c"
       - "/etc/coturn/turnserver.conf"
-      - "--static-auth-secret=${TURN_SECRET:-callpilot-turn-secret}"
+      - "--static-auth-secret=${TURN_SECRET:?TURN_SECRET required}"
     volumes:
       - ./turnserver.conf:/etc/coturn/turnserver.conf:ro
     ports:

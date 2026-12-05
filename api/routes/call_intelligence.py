@@ -16,6 +16,7 @@ from api.services.intelligence.insights import (
     format_btrc_cdr_csv,
 )
 from api.services.storage import storage_fs
+from api.utils.tenant_isolation import assert_tenant_s3_key, tenant_s3_key
 
 router = APIRouter(tags=["call-intelligence"])
 
@@ -82,7 +83,7 @@ async def analyze_completed_call(
         callee_phone=payload.callee_phone,
         handler_type=payload.handler_type,
         duration_seconds=payload.duration_seconds,
-        recording_s3_key=f"{ctx.organization_id}/recordings/{payload.call_uuid}.wav",
+        recording_s3_key=tenant_s3_key(ctx.organization_id, "recordings", f"{payload.call_uuid}.wav"),
         retention_days=payload.retention_days,
         transcript_json=payload.transcript,
         ai_summary=insight.summary,
@@ -120,7 +121,10 @@ async def get_audited_recording_url(
     if cdr is None:
         raise HTTPException(status_code=404, detail="Call recording not found for this organization")
 
-    s3_key = cdr.recording_s3_key or f"{ctx.organization_id}/recordings/{call_uuid}.wav"
+    s3_key = assert_tenant_s3_key(
+        ctx.organization_id,
+        cdr.recording_s3_key or tenant_s3_key(ctx.organization_id, "recordings", f"{call_uuid}.wav"),
+    )
     expires = 900
     signed_url = await storage_fs.aget_signed_url(s3_key, expiration=expires, use_internal_endpoint=False)
 

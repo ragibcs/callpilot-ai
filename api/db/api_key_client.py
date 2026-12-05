@@ -12,15 +12,10 @@ class APIKeyClient(BaseDBClient):
     async def create_api_key(
         self, organization_id: int, name: str, created_by: Optional[int] = None
     ) -> tuple[APIKeyModel, str]:
-        """Create a new API key for an organization.
-
-        Returns:
-            Tuple of (APIKeyModel, raw_api_key)
-        """
-        # Generate a secure random API key
+        """Create a new API key for an organization."""
         raw_api_key, key_hash, key_prefix = generate_api_key()
 
-        async with self.async_session() as session:
+        async with self.tenant_session(organization_id) as session:
             api_key = APIKeyModel(
                 organization_id=organization_id,
                 name=name,
@@ -30,7 +25,7 @@ class APIKeyClient(BaseDBClient):
                 is_active=True,
             )
             session.add(api_key)
-            await session.commit()
+            await session.flush()
             await session.refresh(api_key)
 
             return api_key, raw_api_key
@@ -39,7 +34,7 @@ class APIKeyClient(BaseDBClient):
         self, organization_id: int, include_archived: bool = False
     ) -> List[APIKeyModel]:
         """Get all API keys for an organization."""
-        async with self.async_session() as session:
+        async with self.tenant_session(organization_id) as session:
             query = select(APIKeyModel).where(
                 APIKeyModel.organization_id == organization_id
             )
@@ -51,8 +46,8 @@ class APIKeyClient(BaseDBClient):
             return result.scalars().all()
 
     async def get_api_key_by_hash(self, key_hash: str) -> Optional[APIKeyModel]:
-        """Get an API key by its hash."""
-        async with self.async_session() as session:
+        """Get an API key by its hash (pre-auth lookup runs with superadmin RLS scope)."""
+        async with self.superadmin_session() as session:
             result = await session.execute(
                 select(APIKeyModel).where(
                     and_(
@@ -70,16 +65,17 @@ class APIKeyClient(BaseDBClient):
         api_key = await self.get_api_key_by_hash(key_hash)
 
         if api_key:
-            # Update last_used_at
             from datetime import datetime, timezone
 
-            async with self.async_session() as session:
+            async with self.tenant_session(api_key.organization_id) as session:
                 await session.execute(
                     APIKeyModel.__table__.update()
-                    .where(APIKeyModel.id == api_key.id)
+                    .where(
+                        APIKeyModel.id == api_key.id,
+                        APIKeyModel.organization_id == api_key.organization_id,
+                    )
                     .values(last_used_at=datetime.now(timezone.utc))
                 )
-                await session.commit()
 
         return api_key
 

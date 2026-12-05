@@ -120,6 +120,19 @@ reference is a secretKeyRef, so the generated value is stable within a render.
 {{- end -}}
 {{- end }}
 
+{{- define "dograh.postgresAppPassword" -}}
+{{- if .Values.postgresql.auth.appPassword -}}
+{{- .Values.postgresql.auth.appPassword -}}
+{{- else -}}
+{{- $s := lookup "v1" "Secret" .Release.Namespace (printf "%s-postgresql" .Release.Name) -}}
+{{- if and $s $s.data (index $s.data "app-password") -}}
+{{- index $s.data "app-password" | b64dec -}}
+{{- else -}}
+{{- randAlphaNum 24 -}}
+{{- end -}}
+{{- end -}}
+{{- end }}
+
 {{- define "dograh.redisPassword" -}}
 {{- if .Values.redisinternal.auth.password -}}
 {{- .Values.redisinternal.auth.password -}}
@@ -155,6 +168,14 @@ Auth username/database default to `dograh` (see values.postgresql.auth).
 */}}
 {{- define "dograh.databaseUrl" -}}
 {{- if eq .Values.database.mode "internal" -}}
+postgresql+asyncpg://{{ .Values.postgresql.auth.appUsername | default "callpilot_app" }}:$(POSTGRES_APP_PASSWORD)@{{ include "dograh.postgresHost" . }}:5432/{{ .Values.postgresql.auth.database }}
+{{- else -}}
+$(DATABASE_URL)
+{{- end -}}
+{{- end }}
+
+{{- define "dograh.migrationDatabaseUrl" -}}
+{{- if eq .Values.database.mode "internal" -}}
 postgresql+asyncpg://{{ .Values.postgresql.auth.username }}:$(POSTGRES_PASSWORD)@{{ include "dograh.postgresHost" . }}:5432/{{ .Values.postgresql.auth.database }}
 {{- else -}}
 $(DATABASE_URL)
@@ -188,6 +209,11 @@ ship with a literal "$(POSTGRES_PASSWORD)" as the password.
     secretKeyRef:
       name: {{ .Release.Name }}-postgresql
       key: password
+- name: POSTGRES_APP_PASSWORD
+  valueFrom:
+    secretKeyRef:
+      name: {{ .Release.Name }}-postgresql
+      key: app-password
 {{- end }}
 {{- if eq .Values.redis.mode "internal" }}
 - name: REDIS_PASSWORD
@@ -196,6 +222,8 @@ ship with a literal "$(POSTGRES_PASSWORD)" as the password.
       name: {{ .Release.Name }}-redisinternal
       key: redis-password
 {{- end }}
+- name: DATABASE_MIGRATION_URL
+  value: {{ include "dograh.migrationDatabaseUrl" . | quote }}
 - name: DATABASE_URL
   value: {{ include "dograh.databaseUrl" . | quote }}
 - name: REDIS_URL

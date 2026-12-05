@@ -236,11 +236,8 @@ class OrganizationConfigurationClient(BaseDBClient):
         return config.value if config else default
 
     async def get_all_configurations_by_key(self, key: str) -> list[dict[str, Any]]:
-        """Get all organization configurations for a given key.
-
-        Returns a list of dicts with organization_id and the config value.
-        """
-        async with self.async_session() as session:
+        """Get all organization configurations for a given key (startup/platform scope)."""
+        async with self.superadmin_session() as session:
             result = await session.execute(
                 select(OrganizationConfigurationModel).where(
                     OrganizationConfigurationModel.key == key,
@@ -258,11 +255,8 @@ class OrganizationConfigurationClient(BaseDBClient):
     async def get_configurations_by_provider(
         self, key: str, provider: str
     ) -> List[Dict[str, Any]]:
-        """Get all organization configurations for a given key filtered by provider.
-
-        Returns a list of dicts with organization_id and the config value.
-        """
-        async with self.async_session() as session:
+        """Get all organization configurations for a given key filtered by provider."""
+        async with self.superadmin_session() as session:
             result = await session.execute(
                 select(OrganizationConfigurationModel).where(
                     OrganizationConfigurationModel.key == key,

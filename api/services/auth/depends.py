@@ -6,6 +6,7 @@ from loguru import logger
 
 from api.constants import AUTH_PROVIDER, DEPLOYMENT_MODE, DOGRAH_DEPLOYMENT_ID
 from api.db import db_client
+from api.db.base_client import set_db_rls_context
 from api.db.models import UserModel
 from api.enums import PostHogEvent
 from api.services.auth.stack_auth import stackauth
@@ -142,6 +143,12 @@ async def get_user(
             status_code=500,
             detail=f"Failed to map user to organization: {exc}",
         )
+
+    # Propagate tenant RLS context into legacy DB clients once selected_organization_id is resolved
+    set_db_rls_context(
+        organization.id,
+        is_superadmin=bool(getattr(user_model, "is_superuser", False)),
+    )
 
     # Deliberately outside the org-mapping branch above: provisioning is keyed
     # on whether the organization is actually configured, not on whether this
@@ -346,6 +353,10 @@ async def _handle_oss_auth(authorization: str | None) -> UserModel:
     # Deliberately outside the try above: a provisioning failure must not be
     # reported to the user as an expired token.
     if user.selected_organization_id:
+        set_db_rls_context(
+            user.selected_organization_id,
+            is_superadmin=bool(getattr(user, "is_superuser", False)),
+        )
         await ensure_organization_bootstrapped(
             user.selected_organization_id,
             created_by=user.provider_id,
@@ -376,6 +387,10 @@ async def _handle_api_key_auth(api_key: str) -> UserModel:
 
     # Set the organization context to the API key's organization
     user.selected_organization_id = api_key_model.organization_id
+    set_db_rls_context(
+        api_key_model.organization_id,
+        is_superadmin=bool(getattr(user, "is_superuser", False)),
+    )
 
     logger.debug(
         f"Authenticated via API key: {api_key_model.key_prefix}... "

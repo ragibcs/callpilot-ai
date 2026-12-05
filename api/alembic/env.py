@@ -1,4 +1,5 @@
 import asyncio
+import os
 import sys
 from logging.config import fileConfig
 from pathlib import Path
@@ -24,8 +25,12 @@ target_metadata = Base.metadata
 
 
 def get_url():
-    """Get database URL from environment variable or config file."""
-    return DATABASE_URL or config.get_main_option("sqlalchemy.url")
+    """Get migration database URL (prefers schema-owner DATABASE_MIGRATION_URL over runtime DATABASE_URL)."""
+    return (
+        os.getenv("DATABASE_MIGRATION_URL")
+        or DATABASE_URL
+        or config.get_main_option("sqlalchemy.url")
+    )
 
 
 def run_migrations_offline():

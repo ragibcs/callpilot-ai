@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from api.constants import ENABLE_SIGNUP
 from api.db import db_client
+from api.db.base_client import reset_db_rls_context, set_db_rls_context
 from api.db.models import UserModel
 from api.enums import PostHogEvent
 from api.schemas.auth import (
@@ -100,10 +101,14 @@ async def _register_user(request: SignupRequest, http_request: Request) -> AuthR
         ip_address=http_request.client.host if http_request.client else None,
     )
 
-    await ensure_organization_bootstrapped(
-        organization.id,
-        created_by=user.provider_id,
-    )
+    tokens = set_db_rls_context(organization.id, is_superadmin=False)
+    try:
+        await ensure_organization_bootstrapped(
+            organization.id,
+            created_by=user.provider_id,
+        )
+    finally:
+        reset_db_rls_context(tokens)
 
     token = create_jwt_token(user.id, request.email)
     capture_event(

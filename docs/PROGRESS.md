@@ -1,17 +1,29 @@
 # CallPilot AI — Engineering Progress Log
 
-**Last Updated:** 2026-12-05
+**Last Updated:** 2026-12-05 (`H0 Reality Check Baseline`)
 
-## Completed (All 7 Phases Implemented & Verified)
-- **Phase 0:** Audited all 6 archives, wrote `docs/CALLPILOT_IMPLEMENTATION_PLAN.md`, `docs/CALLPILOT_UI_UX_SPEC.md`, `.agents/AGENTS.md`, extracted 11 design screens into `docs/design/`.
-- **Phase 1 (`feat/phase-1-foundation`):** Bootstrapped monorepo from `dograh-main` + `pipecat-main` v1.17.0; decoupled external MPS; added `organization_members` (5 roles), `audit_logs`, `password_reset_tokens`, Postgres RLS (`c1a01f0e1a01`); built Auth/RBAC/Audit APIs, AES-256-GCM crypto, E.164 `+880` helper, rebranded UI Auth/Onboarding/`CallPilotAppShell`.
-- **Phase 2 (`feat/phase-2-voice-telephony`):** Added `telephony/freeswitch/` (Apache-2.0) + `callpilot_disclosure.lua` + Coturn compose profile; `iptsp_trunks` & `tenant_dids` RLS (`c2b02f1e2a02`); FreeSWITCH ESL & Pipecat bridge; Bangla/Banglish/English presets; 30-call 8kHz G.711 eval harness; Settings → Telephony UI.
-- **Phase 3 (`feat/phase-3-contact-center`):** Added `agent_states`, `queues`, `queue_agents`, `dispositions`, `call_wrap_ups` RLS (`c3c03f2e3a03`); SSE `Last-Event-ID` event hub; AI-to-human handoff; Supervisor Listen/Whisper/Barge with RBAC & audit log; persistent `SipProvider` in `(workspace)/layout.tsx`; Live Contact Center 3-column UI.
-- **Phase 4 (`feat/phase-4-crm-kb-campaigns`):** Added `customers`, `tickets`, `customer_notes`, `kb_faqs`, `dnc_numbers`, `customer_consents` RLS (`c4d04f3e4a04`); MIT `Aiva-main` ports (`callerMemory`, `faqSuggest`); local PDF/DOCX/TXT KB chunker; server-side DND + PDPA consent + `Asia/Dhaka` calling-hours dial guard; CRM, KB, and Campaign Wizard UIs.
-- **Phase 5 (`feat/phase-5-intelligence-analytics`):** Added `call_detail_records` RLS (`c5e05f4e5a05`) with mandatory ≥180-day BTRC retention lock; Bangla/EN/Banglish post-call intelligence; audited recording downloads & BTRC `Asia/Dhaka` CDR CSV export; Call History & Analytics UIs.
-- **Phase 6 (`feat/phase-6-billing-superadmin`):** Added `subscription_plans`, `org_subscriptions`, `payment_transactions`, `invoices` RLS (`c6f06f5e6a06`); BDT/USD plans + 15% VAT/Mushak math; SSLCommerz & bKash webhook signature verification; `SUPER_ADMIN` suspend & audited impersonation; Billing & Super Admin UIs.
-- **Phase 7 (`feat/phase-7-production-readiness`):** Added SIP firewall allowlist script, Postgres/MinIO backup & restore-drill script, Prometheus alert rules, 75-concurrent-call load harness, automated production gate suite, and `docs/MVP_RELEASE_GATE_CHECKLIST.md`.
+> **Honesty & Hardening Notice:** Initial Phase 1–7 summaries previously overstated runtime readiness. Per `.agents/AGENTS.md` hardening rules, every item below reflects live verification results recorded in [`docs/evidence/H0.md`](evidence/H0.md).
 
-## Pending Live Host / External Staging Verification
-- Start Docker daemon on host to run `uv run scripts/dev.py up` + `alembic upgrade head` against live PostgreSQL 17, Redis 7, MinIO, and FreeSWITCH.
-- Supply licensed BD IPTSP SIP trunk, provider API keys (Deepgram, Azure `bn-BD`, Google Gemini), and SSLCommerz/bKash sandbox credentials for live staging end-to-end validation.
+## Current Verified Baseline (H0)
+- **Clean Postgres 17 Migrations:** **PASS** — `alembic -c api/alembic.ini heads` reports 1 head (`c7a07f6e7a07`), and `upgrade head` succeeded on a fresh empty PostgreSQL 17 + pgvector database.
+- **Single-VM Docker Stack (`deploy/single-vm/`):** `postgres`, `redis`, `minio`, `api`, `worker`, `ui`, `nginx` are up and `/api/v1/health` returns HTTP 200; `freeswitch`, `coturn`, `esl-listener`, and `campaign-orchestrator` are not yet verified live.
+- **Targeted CallPilot Backend Tests:** **PASS (42/42)** across `test_phase1_foundation.py`..`test_phase7_production_gate.py`, `test_hardening_integration.py`, `test_env_settings.py`, `test_production_db_integration.py`.
+
+## Known Failing Gates & Open Critical/High Defects (Blocking Release)
+1. **C2 (Critical — Cross-Tenant Call Control & ESL Injection):** `/api/v1/cc/*` call control endpoints do not verify `call_uuid` tenant ownership or validate ESL arguments.
+2. **C3 (Critical — Compliance Guard Bypass):** `routes/telephony.py` & `routes/public_agent.py` call `provider.initiate_call` without `dial_guard`/quota enforcement; out-of-hours contacts fail instead of deferring; missing subscription fails open.
+3. **C4 (Critical — Billing/bKash Correctness):** bKash flow lacks server-side pending TX + Execute/Query Payment verification; plans are still read from hardcoded `PLANS` dict instead of `subscription_plans` table.
+4. **High — Broken Full Test/Build Gates:** Host `.venv` hits 276 pytest collection errors (`No module named 'loudness'`); `ui/` `npm run lint` and `npm run build` fail on `SipProvider.test.tsx` import sort; `vitest` and `tsc` fail on 3 moved/legacy test files (`campaign-retry-form.test.tsx`, `superadmin/page.test.tsx`, `tools/config.test.ts`, `reports/page.csv.test.tsx`).
+5. **High — ESL Client, MPS Remnants & Unproven Telephony:** `FreeSWITCHESLClient` is one-shot without reply parsing; 103 MPS references remain; no live IPTSP SIP call, Bangla audio eval with live keys, sandbox payment, or backup restore drill has been run.
+
+## Workstream Plan
+- [x] **H0** Reality check baseline ([`docs/evidence/H0.md`](evidence/H0.md))
+- [x] **H1** Tenant isolation & data safety (C1 + H5 org ID decision) ([`docs/evidence/H1.md`](evidence/H1.md))
+- [ ] **H2** Call control & ESL (C2, H1) — *Plan awaiting approval*
+- [ ] **H3** Compliance: DND, consent, hours, quota (C3)
+- [ ] **H4** Billing correctness & MPS removal (C4, H4, H5)
+- [ ] **H5** Full test suite, UI test/lint/build fixes & GitHub Actions CI
+- [ ] **H6** Live voice & BD IPTSP telephony validation
+- [ ] **H7** Product completeness, i18n, WCAG 2.1 AA & demo seed
+- [ ] **H8** Production ops, backups/restore drill & OWASP security
+- [ ] **H9** Market readiness & Release Readiness Sign-off
