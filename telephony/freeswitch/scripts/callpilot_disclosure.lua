@@ -19,7 +19,11 @@ if session:ready() then
     session:setVariable("callpilot_disclosure_played", "true")
     session:execute("playback", prompt_file)
 
-    local rec_path = string.format("/var/spool/callpilot/recordings/%s/%s.wav", org_id, call_uuid)
+    local safe_org = tostring(org_id):match("^(%d+)$") or "0"
+    local safe_uuid = tostring(call_uuid):match("^([A-Za-z0-9%-]+)$") or "unknown"
+    local org_dir = string.format("/var/spool/callpilot/recordings/%s", safe_org)
+    os.execute(string.format("mkdir -p %s", org_dir))
+    local rec_path = string.format("%s/%s.wav", org_dir, safe_uuid)
     session:setVariable("RECORD_STEREO", "true")
     session:execute("record_session", rec_path)
   end

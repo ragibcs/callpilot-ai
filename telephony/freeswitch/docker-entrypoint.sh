@@ -129,8 +129,10 @@ done
 # told its extension does not exist. Refusing to start says what is wrong once,
 # in the place where somebody is looking.
 missing_required=()
-[ -n "${AICC_LUA_DSN:-}" ] || missing_required+=(AICC_LUA_DSN)
-[ -n "${AICC_CC_DSN:-}" ]  || missing_required+=(AICC_CC_DSN)
+if [ "${CALLPILOT_STANDALONE_FREESWITCH:-false}" != "true" ]; then
+  [ -n "${AICC_LUA_DSN:-}" ] || missing_required+=(AICC_LUA_DSN)
+  [ -n "${AICC_CC_DSN:-}" ]  || missing_required+=(AICC_CC_DSN)
+fi
 if [ "${#missing_required[@]}" -gt 0 ]; then
   cat >&2 <<EOF
 [entrypoint] refusing to start: ${missing_required[*]} not set.
@@ -149,8 +151,16 @@ freeswitch/DOCKERHUB.md in the repository.
 EOF
   exit 1
 fi
-set_var aicc_lua_dsn "$AICC_LUA_DSN"; note AICC_LUA_DSN
-set_var aicc_cc_dsn  "$AICC_CC_DSN";  note AICC_CC_DSN
+if [ -n "${AICC_LUA_DSN:-}" ]; then
+  set_var aicc_lua_dsn "$AICC_LUA_DSN"; note AICC_LUA_DSN
+else
+  # Standalone CallPilot mode: disable mod_lua XML handler bound to aicc_xml.lua so FreeSWITCH uses local XML conf.
+  sed -i '/xml-handler-script/d;/xml-handler-bindings/d' "$CONF/autoload_configs/lua.conf.xml"
+  note "standalone=true"
+fi
+if [ -n "${AICC_CC_DSN:-}" ]; then
+  set_var aicc_cc_dsn "$AICC_CC_DSN"; note AICC_CC_DSN
+fi
 
 # ---- addresses -------------------------------------------------------------
 #
@@ -209,7 +219,7 @@ set_var aicc_bot_port "${AICC_BOT_PORT:-6060}"
 # makes the switch upload each finished recording itself, with no volume shared
 # between it and the application. Defaulted to the local directory that is
 # already a declared volume.
-AICC_RECORDINGS_DIR="${AICC_RECORDINGS_DIR:-$FS_HOME/recordings}"
+AICC_RECORDINGS_DIR="${AICC_RECORDINGS_DIR:-/var/spool/callpilot/recordings}"
 set_var aicc_recordings_dir "$AICC_RECORDINGS_DIR"
 case "$AICC_RECORDINGS_DIR" in
   /*) mkdir -p "$AICC_RECORDINGS_DIR" ;;
@@ -256,9 +266,11 @@ if [ -n "${PSTN_GATEWAY_CALLER_ID:-}" ]; then note PSTN_GATEWAY_CALLER_ID; fi
 # keeps that safe is the ACL, not the bind address — aicc_esl in acl.conf.xml
 # admits loopback and the private ranges a compose network draws from, and the
 # port is not published unless a deployment publishes it.
+FS_ESL_PORT="${FS_ESL_PORT:-${FREESWITCH_ESL_PORT:-8021}}"
+FS_ESL_PASSWORD="${FS_ESL_PASSWORD:-${FREESWITCH_ESL_PASSWORD:-ClueCon}}"
 put_param "$ESL" listen-ip   "${FS_ESL_LISTEN_IP:-0.0.0.0}"
-put_param "$ESL" listen-port "${FS_ESL_PORT:-18021}"
-put_param "$ESL" password    "${FS_ESL_PASSWORD:-ClueCon}"
+put_param "$ESL" listen-port "$FS_ESL_PORT"
+put_param "$ESL" password    "$FS_ESL_PASSWORD"
 put_param "$ESL" apply-inbound-acl "${FS_ESL_ACL:-aicc_esl}"
 for v in FS_ESL_LISTEN_IP FS_ESL_PORT FS_ESL_ACL; do
   if [ -n "${!v:-}" ]; then note "$v"; fi

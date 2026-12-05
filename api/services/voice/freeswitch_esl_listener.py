@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import math
 import os
 from typing import Awaitable, Callable
+from urllib.parse import unquote
 
 from loguru import logger
 
@@ -16,6 +17,7 @@ from api.services.contact_center.call_ownership import (
 )
 from api.services.contact_center.event_hub import cc_event_hub
 from api.services.storage import storage_fs
+from api.utils.phone import normalize_phone_e164
 
 
 @dataclass(frozen=True)
@@ -33,7 +35,7 @@ def parse_esl_event_block(raw_block: str) -> ESLEvent | None:
         if ":" not in line:
             continue
         k, v = line.split(":", 1)
-        headers[k.strip()] = v.strip()
+        headers[k.strip()] = unquote(v.strip())
 
     event_name = headers.get("Event-Name")
     if not event_name:
@@ -79,6 +81,17 @@ async def _upload_and_cleanup_recording(organization_id: int, call_uuid: str) ->
         except Exception as exc:
             logger.error("Failed uploading recording {}: {}", local_path, exc)
     return s3_key
+
+
+def _coerce_e164(raw: str | None, fallback: str) -> str:
+    """Normalize FreeSWITCH caller/callee numbers to E.164, falling back for internal legs."""
+    candidate = (raw or "").strip()
+    if candidate:
+        try:
+            return normalize_phone_e164(candidate)
+        except ValueError:
+            logger.debug("Non-E.164 FreeSWITCH party {!r}; using fallback {}", candidate, fallback)
+    return fallback
 
 
 async def handle_esl_event(evt: ESLEvent) -> None:
@@ -131,8 +144,14 @@ async def handle_esl_event(evt: ESLEvent) -> None:
     elif evt.event_name == "CHANNEL_HANGUP_COMPLETE":
         duration_raw = evt.headers.get("variable_billsec") or evt.headers.get("variable_duration") or "0"
         duration = int(duration_raw) if duration_raw.isdigit() else 0
-        caller = evt.headers.get("Caller-Caller-ID-Number") or "+8801700000000"
-        callee = evt.headers.get("Caller-Destination-Number") or "+8809612000111"
+        caller = _coerce_e164(
+            evt.headers.get("variable_callpilot_caller_phone") or evt.headers.get("Caller-Caller-ID-Number"),
+            "+8801700000000",
+        )
+        callee = _coerce_e164(
+            evt.headers.get("variable_callpilot_callee_phone") or evt.headers.get("Caller-Destination-Number"),
+            "+8809612000111",
+        )
         direction = "OUTBOUND" if evt.headers.get("Call-Direction") == "outbound" else "INBOUND"
         disclosure = evt.headers.get("variable_callpilot_disclosure_played", "true").lower() == "true"
 
@@ -203,7 +222,15 @@ class FreeSWITCHESLEventListener:
                     )
                     evt = parse_esl_event_block(raw_event)
                     if evt is not None:
-                        await self._on_event(evt)
+                        try:
+                            await self._on_event(evt)
+                        except Exception as exc:
+                            logger.warning(
+                                "Error handling ESL event {} ({}): {}",
+                                evt.event_name,
+                                evt.call_uuid,
+                                exc,
+                            )
             except asyncio.CancelledError:
                 break
             except Exception as exc:

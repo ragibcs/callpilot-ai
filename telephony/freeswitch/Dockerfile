@@ -332,7 +332,7 @@ RUN chmod +x /usr/local/bin/docker-entrypoint.sh \
 # stock password, kept so the healthcheck has something to use when nobody set
 # one, and the entrypoint warns on every start that it is still in place. A
 # deployment passes -e FS_ESL_PASSWORD and this default is never read.
-ENV FS_ESL_PORT=18021 \
+ENV FS_ESL_PORT=8021 \
     FS_ESL_PASSWORD=ClueCon
 
 WORKDIR /usr/local/freeswitch

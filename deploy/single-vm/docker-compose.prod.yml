@@ -55,9 +55,7 @@ services:
       - internal
 
   migrate:
-    build:
-      context: ../..
-      dockerfile: api/Dockerfile
+    image: callpilot-api:latest
     restart: "no"
     env_file:
       - path: ../../api/.env
@@ -74,6 +72,7 @@ services:
       - internal
 
   api:
+    image: callpilot-api:latest
     build:
       context: ../..
       dockerfile: api/Dockerfile
@@ -87,8 +86,12 @@ services:
       AUTH_PROVIDER: "local"
       CALLPILOT_ENV_FILE: "/app/api/.env"
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL required}
+      FREESWITCH_ESL_HOST: "freeswitch"
+      FREESWITCH_ESL_PORT: "${FREESWITCH_ESL_PORT:-8021}"
+      FREESWITCH_ESL_PASSWORD: "${FREESWITCH_ESL_PASSWORD:-}"
     volumes:
       - ../../api/.env:/app/api/.env
+      - freeswitch_recordings:/var/spool/callpilot/recordings
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -106,9 +109,7 @@ services:
       - internal
 
   worker:
-    build:
-      context: ../..
-      dockerfile: api/Dockerfile
+    image: callpilot-api:latest
     restart: unless-stopped
     env_file:
       - path: ../../api/.env
@@ -130,9 +131,7 @@ services:
       - internal
 
   campaign-orchestrator:
-    build:
-      context: ../..
-      dockerfile: api/Dockerfile
+    image: callpilot-api:latest
     restart: unless-stopped
     env_file:
       - path: ../../api/.env
@@ -141,7 +140,7 @@ services:
       ENABLE_MPS: "false"
       AUTH_PROVIDER: "local"
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL required}
-    command: ["python", "-m", "api.services.campaign.runner"]
+    command: ["python", "-m", "api.services.campaign.campaign_orchestrator"]
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -151,9 +150,7 @@ services:
       - internal
 
   esl-listener:
-    build:
-      context: ../..
-      dockerfile: api/Dockerfile
+    image: callpilot-api:latest
     profiles: ["telephony"]
     restart: unless-stopped
     env_file:
@@ -203,7 +200,14 @@ services:
     profiles: ["telephony"]
     restart: unless-stopped
     environment:
-      FREESWITCH_ESL_PASSWORD: ${FREESWITCH_ESL_PASSWORD:?FREESWITCH_ESL_PASSWORD required}
+      CALLPILOT_STANDALONE_FREESWITCH: "true"
+      FS_ESL_PORT: "${FREESWITCH_ESL_PORT:-8021}"
+      FS_ESL_PASSWORD: "${FREESWITCH_ESL_PASSWORD:?FREESWITCH_ESL_PASSWORD required}"
+      FREESWITCH_ESL_PASSWORD: "${FREESWITCH_ESL_PASSWORD:?FREESWITCH_ESL_PASSWORD required}"
+      AICC_RECORDINGS_DIR: "/var/spool/callpilot/recordings"
+      AICC_TRANSCRIPTION_ENABLED: "true"
+      FS_RTP_START_PORT: "16384"
+      FS_RTP_END_PORT: "16484"
       MINIO_ENDPOINT: http://minio:9000
     ports:
       - "5060:5060/udp"
