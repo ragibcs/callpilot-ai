@@ -1,13 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import React, { useState } from "react";
 
-const API_BASE = process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:8000";
+const API_BASE =
+  process.env.NEXT_PUBLIC_BACKEND_URL ||
+  (typeof window !== "undefined" ? "" : "http://localhost:8000");
 
 export default function RegisterPage() {
-  const router = useRouter();
   const [organizationName, setOrganizationName] = useState("");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -39,11 +39,16 @@ export default function RegisterPage() {
         setError(data?.detail || "Registration failed.");
         return;
       }
+      await fetch("/api/auth/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: data.token, user: data.user }),
+      });
       if (typeof window !== "undefined") {
         window.localStorage.setItem("callpilot_token", data.token);
         window.localStorage.setItem("callpilot_user", JSON.stringify(data.user));
       }
-      router.push("/onboarding");
+      window.location.href = "/dashboard";
     } catch {
       setError("Unable to reach CallPilot AI server. Please try again.");
     } finally {
@@ -54,8 +59,8 @@ export default function RegisterPage() {
   return (
     <div className="flex min-h-screen bg-[#F8FAFC] text-[#0F172A]">
       <div className="hidden flex-1 flex-col justify-center gap-4 bg-[#0F766E] p-16 text-white lg:flex">
-        <div className="grid h-11 w-11 place-items-center rounded-lg bg-white text-xl font-bold text-[#0F766E]">
-          C
+        <div className="grid h-11 w-11 place-items-center rounded-lg bg-white p-1.5">
+          <img src="/callpilot-mark.svg" alt="CallPilot AI" className="h-full w-full" />
         </div>
         <h1 className="text-4xl font-bold tracking-tight">Launch in minutes</h1>
         <p className="max-w-md text-lg leading-relaxed text-teal-50">

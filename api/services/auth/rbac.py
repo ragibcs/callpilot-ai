@@ -62,11 +62,28 @@ async def get_auth_context(
     if not member.is_active:
         raise HTTPException(status_code=403, detail="Organization membership is inactive")
 
+    is_sa = member.role == Role.SUPER_ADMIN.value
+    if not is_sa:
+        path = request.url.path if request is not None else ""
+        is_recovery_path = path.startswith("/api/v1/billing") or path.startswith("/api/v1/auth")
+        if not is_recovery_path and hasattr(db_client, "get_org_subscription"):
+            try:
+                sub = await db_client.get_org_subscription(org_id)
+                if sub is not None and getattr(sub, "status", None) == "suspended":
+                    raise HTTPException(
+                        status_code=402,
+                        detail="Organization subscription is suspended. Please settle billing to restore access.",
+                    )
+            except HTTPException:
+                raise
+            except Exception:
+                pass
+
     return AuthContext(
         user=user,
         organization_id=org_id,
         role=Role(member.role),
-        is_superadmin=member.role == Role.SUPER_ADMIN.value,
+        is_superadmin=is_sa,
         ip_address=_client_ip(request),
     )
 

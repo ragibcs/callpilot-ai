@@ -12,7 +12,7 @@ export default async function Home() {
     if (accessToken) {
       redirect("/dashboard");
     }
-    redirect("/auth/login");
+    redirect("/login");
   }
 
   const user = await getServerUser();
@@ -20,5 +20,5 @@ export default async function Home() {
     redirect("/dashboard");
   }
 
-  redirect("/auth/login");
+  redirect("/login");
 }

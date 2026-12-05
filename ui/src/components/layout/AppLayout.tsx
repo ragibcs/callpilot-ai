@@ -149,7 +149,7 @@ const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
     } catch {
       // ignore
     }
-    window.location.href = "/auth/login";
+    window.location.href = "/login";
   }, []);
 
   if (hideShell) {

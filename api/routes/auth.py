@@ -18,6 +18,7 @@ from api.schemas.auth import (
 )
 from api.services.auth.depends import get_user, require_local_auth
 from api.services.auth.rbac import Role
+from api.services.email import send_password_reset_email
 from api.services.organization_bootstrap import ensure_organization_bootstrapped
 from api.services.posthog_client import capture_event
 from api.services.posthog_tenant import tenant_properties
@@ -181,6 +182,7 @@ async def forgot_password(request: ForgotPasswordRequest):
         raw_token = secrets.token_urlsafe(32)
         token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
         await db_client.create_password_reset_token(user.id, token_hash)
+        await send_password_reset_email(user.email, raw_token)
     return MessageResponse(
         message="If an account exists for that email, password reset instructions have been prepared."
     )

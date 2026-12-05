@@ -116,8 +116,10 @@ async def suspend_organization(
     target_org_id: int,
     ctx: AuthContext = Depends(require_roles(Role.SUPER_ADMIN)),
 ):
+    existing = await db_client.get_org_subscription(target_org_id)
+    preserved_plan = existing.plan_code if existing is not None else "starter"
     await db_client.upsert_org_subscription(
-        target_org_id, plan_code="starter", status="suspended"
+        target_org_id, plan_code=preserved_plan, status="suspended"
     )
     await db_client.create_audit_log(
         target_org_id,
