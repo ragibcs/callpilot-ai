@@ -37,6 +37,14 @@ interface SipContextValue {
 const SipContext = createContext<SipContextValue | null>(null);
 
 export function SipProvider({ children }: { children: React.ReactNode }) {
+  const existingContext = useContext(SipContext);
+  if (existingContext) {
+    return <>{children}</>;
+  }
+  return <SipProviderInner>{children}</SipProviderInner>;
+}
+
+function SipProviderInner({ children }: { children: React.ReactNode }) {
   const pathname = usePathname() || "";
   const [callState, setCallState] = useState<SoftphoneCallState>("idle");
   const [activeCall, setActiveCall] = useState<ActiveCallSession | null>(null);

@@ -24,6 +24,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import React, { useEffect, useMemo, useState } from "react";
 
+import { useCallPilotI18n } from "@/lib/i18n";
 import { type CallPilotRole, getNavItemsForRole, type NavItem } from "@/lib/rbac";
 
 const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
@@ -84,7 +85,7 @@ export function CallPilotAppShell({
   const pathname = usePathname() || "/dashboard";
   const router = useRouter();
   const [collapsed, setCollapsed] = useState(false);
-  const [locale, setLocale] = useState<"EN" | "BN">("EN");
+  const { locale, toggleLocale, t } = useCallPilotI18n();
   const [readySeconds, setReadySeconds] = useState(0);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -133,10 +134,21 @@ export function CallPilotAppShell({
   }, [navItems, searchQuery]);
 
   return (
-    <div className="flex min-h-screen bg-[#F8FAFC] text-[#0F172A] dark:bg-[#0B1120] dark:text-[#F8FAFC]">
+    <div
+      lang={locale}
+      className={`flex min-h-screen bg-[#F8FAFC] text-[#0F172A] dark:bg-[#0B1120] dark:text-[#F8FAFC] ${
+        locale === "bn" ? "leading-[1.6]" : ""
+      }`}
+    >
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-[#0F766E] focus:px-3 focus:py-2 focus:text-xs focus:font-semibold focus:text-white focus:shadow-lg"
+      >
+        {t("shell.skipToMain")}
+      </a>
       {/* Sidebar — 220px matching Figma */}
       <aside
-        aria-label="Primary Navigation"
+        aria-label={t("shell.primaryNav")}
         className={`${
           collapsed ? "w-16" : "w-[220px]"
         } flex flex-none flex-col border-r border-[#E2E8F0] bg-white p-3 transition-all dark:border-[#334155] dark:bg-[#111827]`}
@@ -167,7 +179,7 @@ export function CallPilotAppShell({
             <div key={groupName}>
               {!collapsed && (
                 <div className="px-2 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-[0.04em] text-[#475569]">
-                  {groupName}
+                  {t(`group.${groupName}`, groupName)}
                 </div>
               )}
               <ul className="space-y-0.5">
@@ -186,7 +198,9 @@ export function CallPilotAppShell({
                         }`}
                       >
                         <Icon className="h-4 w-4 flex-none" />
-                        {!collapsed && <span className="truncate">{item.label}</span>}
+                        {!collapsed && (
+                          <span className="truncate">{t(`nav.${item.id}`, item.label)}</span>
+                        )}
                         {!collapsed && item.id === "contact-center" && queuedCallsCount > 0 && (
                           <span className="ml-auto rounded-full bg-[#B91C1C] px-1.5 text-[11px] font-semibold text-white">
                             {queuedCallsCount}
@@ -204,11 +218,11 @@ export function CallPilotAppShell({
         <button
           type="button"
           onClick={() => setCollapsed((v) => !v)}
-          aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          aria-label={collapsed ? t("shell.expand") : t("shell.collapse")}
           className="mt-2 flex items-center justify-center gap-2 rounded-lg border border-[#E2E8F0] px-2.5 py-1.5 text-xs font-medium text-[#475569] hover:bg-[#F1F5F9] dark:border-[#334155] dark:text-[#94A3B8]"
         >
           {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
-          {!collapsed && <span>Collapse</span>}
+          {!collapsed && <span>{t("shell.collapse")}</span>}
         </button>
       </aside>
 
@@ -217,7 +231,9 @@ export function CallPilotAppShell({
         {/* Topbar — 56px matching Figma */}
         <header className="flex h-14 flex-none items-center gap-3 border-b border-[#E2E8F0] bg-white px-5 dark:border-[#334155] dark:bg-[#111827]">
           <div className="truncate text-sm text-[#475569] dark:text-[#94A3B8]">
-            {activeItem ? `${activeItem.group} / ${activeItem.label}` : "CallPilot AI"}
+            {activeItem
+              ? `${t(`group.${activeItem.group}`, activeItem.group)} / ${t(`nav.${activeItem.id}`, activeItem.label)}`
+              : "CallPilot AI"}
           </div>
 
           <button
@@ -227,7 +243,7 @@ export function CallPilotAppShell({
           >
             <span className="flex items-center gap-2">
               <Search className="h-3.5 w-3.5" />
-              Search phone, ticket, call…
+              {t("shell.searchPlaceholder")}
             </span>
             <kbd className="font-mono text-[11px]">Ctrl K</kbd>
           </button>
@@ -243,7 +259,7 @@ export function CallPilotAppShell({
               className="hidden items-center gap-1.5 rounded-full bg-[#DCFCE7] px-2.5 py-0.5 text-xs font-semibold text-[#15803D] sm:inline-flex"
             >
               <span className="h-[7px] w-[7px] rounded-full bg-[#15803D]" />
-              Ready <span className="font-mono">{formatTimer(readySeconds)}</span>
+              {t("shell.ready")} <span className="font-mono">{formatTimer(readySeconds)}</span>
             </Link>
           )}
 
@@ -257,10 +273,12 @@ export function CallPilotAppShell({
 
           <button
             type="button"
-            onClick={() => setLocale((l) => (l === "EN" ? "BN" : "EN"))}
+            onClick={toggleLocale}
+            aria-pressed={locale === "bn"}
+            aria-label="Toggle workspace language between English and Bangla"
             className="rounded-full bg-[#F1F5F9] px-2.5 py-1 text-xs font-semibold text-[#334155] hover:bg-[#E2E8F0] dark:bg-[#1E293B] dark:text-[#F8FAFC]"
           >
-            {locale === "EN" ? "EN | বাংলা" : "বাংলা | EN"}
+            {locale === "en" ? "EN | বাংলা" : "বাংলা | EN"}
           </button>
 
           <div
@@ -274,19 +292,23 @@ export function CallPilotAppShell({
             <button
               type="button"
               onClick={onSignOut}
-              title="Sign out"
-              aria-label="Sign out"
+              title={t("shell.signOut")}
+              aria-label={t("shell.signOut")}
               className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] px-2 py-1 text-xs font-medium text-[#475569] hover:border-[#B91C1C] hover:text-[#B91C1C] dark:border-[#334155] dark:text-[#94A3B8]"
             >
               <LogOut className="h-3.5 w-3.5" />
-              <span className="hidden xl:inline">Sign out</span>
+              <span className="hidden xl:inline">{t("shell.signOut")}</span>
             </button>
           )}
         </header>
 
         <main
+          id="main-content"
+          tabIndex={-1}
           className={
-            /^\/workflow\/\d+$/.test(pathname) ? "flex-1 p-0" : "flex-1 p-5 md:p-6"
+            /^\/workflow\/\d+$/.test(pathname)
+              ? "flex-1 p-0 focus:outline-none"
+              : "flex-1 p-5 focus:outline-none md:p-6"
           }
         >
           {children}
@@ -296,6 +318,9 @@ export function CallPilotAppShell({
       {/* Quick Command Search Modal (Ctrl+K) */}
       {searchOpen && (
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Quick command navigation"
           className="fixed inset-0 z-50 flex items-start justify-center bg-slate-900/40 pt-24 backdrop-blur-[1px]"
           onClick={() => setSearchOpen(false)}
         >
@@ -307,13 +332,15 @@ export function CallPilotAppShell({
               <Search className="h-4 w-4 text-[#475569]" />
               <input
                 autoFocus
+                aria-label={t("shell.searchModalPlaceholder")}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Jump to screen, search +880 phone, ticket, or call…"
+                placeholder={t("shell.searchModalPlaceholder")}
                 className="flex-1 bg-transparent text-sm outline-none"
               />
               <button
                 type="button"
+                aria-label={t("shell.closeSearch")}
                 onClick={() => setSearchOpen(false)}
                 className="rounded p-1 text-[#475569] hover:bg-[#F1F5F9]"
               >
@@ -332,29 +359,30 @@ export function CallPilotAppShell({
                   }}
                   className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm hover:bg-[#F0FDFA] hover:text-[#0F766E]"
                 >
-                  <span className="font-medium">{item.label}</span>
-                  <span className="text-xs text-[#475569]">{item.group}</span>
+                  <span className="font-medium">{t(`nav.${item.id}`, item.label)}</span>
+                  <span className="text-xs text-[#475569]">
+                    {t(`group.${item.group}`, item.group)}
+                  </span>
                 </button>
               ))}
               {filteredNav.length === 0 && (
                 <div className="px-3 py-6 text-center text-xs text-[#475569]">
-                  No matching workspace screens. Try searching in{" "}
+                  {t("shell.noNavMatches")}{" "}
                   <Link
                     href="/calls"
                     onClick={() => setSearchOpen(false)}
                     className="font-semibold text-[#0F766E] underline"
                   >
-                    Call History
+                    {t("nav.calls")}
                   </Link>{" "}
-                  or{" "}
+                  /{" "}
                   <Link
                     href="/crm/customers"
                     onClick={() => setSearchOpen(false)}
                     className="font-semibold text-[#0F766E] underline"
                   >
-                    CRM
+                    {t("nav.crm")}
                   </Link>
-                  .
                 </div>
               )}
             </div>

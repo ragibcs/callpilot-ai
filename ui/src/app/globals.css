@@ -423,3 +423,9 @@
 [data-event-banner] [class~="min-h-svh"] {
   min-height: calc(100svh - var(--event-banner-h, 0px));
 }
+
+/* Bangla typography safety: generous 1.6 line-height prevents vowel-sign clipping. */
+:lang(bn) {
+  font-family: var(--font-hind-siliguri), var(--font-inter), sans-serif;
+  line-height: 1.6;
+}

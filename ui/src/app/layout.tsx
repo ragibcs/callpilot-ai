@@ -20,6 +20,7 @@ import { OnboardingProvider } from "@/context/OnboardingContext";
 import { OrgConfigProvider } from "@/context/OrgConfigContext";
 import { TelephonyConfigWarningsProvider } from "@/context/TelephonyConfigWarningsContext";
 import { AuthProvider } from "@/lib/auth";
+import { I18nProvider } from "@/lib/i18n";
 
 
 export const metadata: Metadata = {
@@ -67,25 +68,27 @@ export default function RootLayout({
                 header/sidebar offsets in AppLayout + globals.css consume. */}
             {showEventBanner ? <EventBanner /> : null}
             <AuthProvider>
-              <AppConfigProvider>
-                <Suspense fallback={<SpinLoader />}>
-                  <OrgConfigProvider>
-                    <TelephonyConfigWarningsProvider>
-                      <OnboardingProvider>
-                        <DograhAccountProvider>
-                          <PostHogIdentify />
-                          {reoClientId ? <ReoProvider clientId={reoClientId} /> : null}
-                          <AppLayout>
-                            {children}
-                          </AppLayout>
-                          <Toaster />
-                          <ChatwootWidget />
-                        </DograhAccountProvider>
-                      </OnboardingProvider>
-                    </TelephonyConfigWarningsProvider>
-                  </OrgConfigProvider>
-                </Suspense>
-              </AppConfigProvider>
+              <I18nProvider>
+                <AppConfigProvider>
+                  <Suspense fallback={<SpinLoader />}>
+                    <OrgConfigProvider>
+                      <TelephonyConfigWarningsProvider>
+                        <OnboardingProvider>
+                          <DograhAccountProvider>
+                            <PostHogIdentify />
+                            {reoClientId ? <ReoProvider clientId={reoClientId} /> : null}
+                            <AppLayout>
+                              {children}
+                            </AppLayout>
+                            <Toaster />
+                            <ChatwootWidget />
+                          </DograhAccountProvider>
+                        </OnboardingProvider>
+                      </TelephonyConfigWarningsProvider>
+                    </OrgConfigProvider>
+                  </Suspense>
+                </AppConfigProvider>
+              </I18nProvider>
             </AuthProvider>
           </SentryErrorBoundary>
         </ThemeProvider>

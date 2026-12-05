@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 
 import { callpilotFetch } from "@/lib/callpilotApi";
 
@@ -57,25 +57,37 @@ export default function AgentStudioPage() {
 
   const [workflows, setWorkflows] = useState<Array<{ id: number; name: string; status?: string }>>([]);
   const [selectedWorkflowId, setSelectedWorkflowId] = useState<number | null>(null);
+  const [loadingWorkflows, setLoadingWorkflows] = useState(true);
+  const [workflowsError, setWorkflowsError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    let active = true;
-    callpilotFetch<Array<{ id: number; name: string; status?: string }>>("/api/v1/workflow/fetch")
-      .then((list) => {
-        if (!active || !Array.isArray(list)) return;
-        setWorkflows(list);
-        if (list.length > 0) {
-          setSelectedWorkflowId(list[0].id);
-          setAgentName(list[0].name);
-          setStatus(list[0].status === "active" ? "Published" : "Draft v3");
-        }
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
+  const loadWorkflows = useCallback(async () => {
+    setLoadingWorkflows(true);
+    setWorkflowsError(null);
+    try {
+      const list = await callpilotFetch<Array<{ id: number; name: string; status?: string }>>(
+        "/api/v1/workflow/fetch"
+      );
+      if (!Array.isArray(list)) {
+        setWorkflows([]);
+        return;
+      }
+      setWorkflows(list);
+      if (list.length > 0) {
+        setSelectedWorkflowId(list[0].id);
+        setAgentName(list[0].name);
+        setStatus(list[0].status === "active" ? "Published" : "Draft v3");
+      }
+    } catch (err) {
+      setWorkflowsError(err instanceof Error ? err.message : "Failed to load saved AI agents");
+    } finally {
+      setLoadingWorkflows(false);
+    }
   }, []);
+
+  useEffect(() => {
+    void loadWorkflows();
+  }, [loadWorkflows]);
 
   async function handlePublishAgent() {
     setSaving(true);
@@ -151,6 +163,16 @@ export default function AgentStudioPage() {
           Agent Studio · {agentName}
         </h1>
         <div className="flex-1" />
+        {loadingWorkflows && (
+          <span className="rounded-full bg-[#F1F5F9] px-2.5 py-1 text-xs font-medium text-[#475569]">
+            Loading agents…
+          </span>
+        )}
+        {!loadingWorkflows && workflows.length === 0 && !workflowsError && (
+          <span className="rounded-full bg-[#F1F5F9] px-2.5 py-1 text-xs font-medium text-[#475569]">
+            No saved agents yet — draft mode
+          </span>
+        )}
         {workflows.length > 0 && (
           <select
             aria-label="Select AI Agent"
@@ -195,6 +217,22 @@ export default function AgentStudioPage() {
           {saving ? "Publishing…" : "Publish"}
         </button>
       </div>
+
+      {workflowsError && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-[#FECACA] bg-[#FEF2F2] px-4 py-2.5 text-xs text-[#991B1B]"
+        >
+          <span>Could not load saved agents: {workflowsError}</span>
+          <button
+            type="button"
+            onClick={() => void loadWorkflows()}
+            className="rounded bg-[#991B1B] px-2.5 py-1 font-semibold text-white hover:bg-[#7F1D1D]"
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
       {banner && (
         <div className="rounded-lg border border-[#A7F3D0] bg-[#ECFDF5] px-4 py-2 text-xs font-medium text-[#065F46]">

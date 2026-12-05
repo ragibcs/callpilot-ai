@@ -2,10 +2,12 @@
 
 import React from "react";
 
+import { SipProvider } from "@/components/softphone/SipProvider";
+
 export default function WorkspaceLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  return <>{children}</>;
+  return <SipProvider>{children}</SipProvider>;
 }

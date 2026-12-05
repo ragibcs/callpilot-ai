@@ -6,8 +6,12 @@ import { useSipSoftphone } from "@/components/softphone/SipProvider";
 import { callpilotFetch } from "@/lib/callpilotApi";
 
 interface QueueItem {
-  id: string;
-  caller_e164: string;
+  id: number | string;
+  name?: string;
+  strategy?: string;
+  sla_seconds?: number;
+  is_active?: boolean;
+  caller_e164?: string;
   caller_name?: string;
   queue_name?: string;
   source?: "AI" | "INBOUND";
@@ -43,6 +47,8 @@ export default function LiveContactCenterPage() {
 
   const [agentStatus, setAgentStatus] = useState<"READY" | "BREAK" | "ACW">("READY");
   const [queueItems, setQueueItems] = useState<QueueItem[]>([]);
+  const [loadingQueues, setLoadingQueues] = useState(true);
+  const [queuesError, setQueuesError] = useState<string | null>(null);
   const [callSeconds, setCallSeconds] = useState(0);
   const [showKeypad, setShowKeypad] = useState(false);
   const [dtmfDigits, setDtmfDigits] = useState("");
@@ -70,21 +76,22 @@ export default function LiveContactCenterPage() {
   ]);
   const [replyText, setReplyText] = useState("");
 
-  useEffect(() => {
-    let active = true;
-    callpilotFetch<QueueItem[]>("/api/v1/cc/queues")
-      .then((res) => {
-        if (!active) return;
-        const list = Array.isArray(res) ? res : [];
-        setQueueItems(list);
-      })
-      .catch(() => {
-        // Queue list may be empty initially
-      });
-    return () => {
-      active = false;
-    };
+  const loadQueues = useCallback(async () => {
+    setLoadingQueues(true);
+    setQueuesError(null);
+    try {
+      const res = await callpilotFetch<QueueItem[]>("/api/v1/cc/queues");
+      setQueueItems(Array.isArray(res) ? res : []);
+    } catch (err) {
+      setQueuesError(err instanceof Error ? err.message : "Failed to load queues");
+    } finally {
+      setLoadingQueues(false);
+    }
   }, []);
+
+  useEffect(() => {
+    void loadQueues();
+  }, [loadQueues]);
 
   useEffect(() => {
     if (callState !== "active" && callState !== "hold") {
@@ -121,8 +128,11 @@ export default function LiveContactCenterPage() {
         method: "PATCH",
         body: JSON.stringify({ status: next === "BREAK" ? "NOT_READY" : next }),
       });
-    } catch {
-      // keep optimistic local state
+      setStatusMessage(`Agent state updated to ${next}.`);
+    } catch (err) {
+      setStatusMessage(
+        err instanceof Error ? `State saved locally (${err.message})` : "State updated locally."
+      );
     }
   }, []);
 
@@ -192,45 +202,89 @@ export default function LiveContactCenterPage() {
           <span className="text-xs font-medium text-[#475569]">Live ESL</span>
         </div>
 
-        {queueItems.length === 0 ? (
+        {loadingQueues ? (
+          <div className="space-y-2" aria-busy="true" aria-label="Loading queues">
+            <div className="h-16 animate-pulse rounded-lg border border-[#E2E8F0] bg-[#F1F5F9]" />
+            <div className="h-16 animate-pulse rounded-lg border border-[#E2E8F0] bg-[#F1F5F9]" />
+          </div>
+        ) : queuesError ? (
+          <div
+            role="alert"
+            className="rounded-[10px] border border-[#FECACA] bg-[#FEF2F2] p-3 text-xs text-[#991B1B]"
+          >
+            <div>{queuesError}</div>
+            <button
+              type="button"
+              onClick={() => void loadQueues()}
+              className="mt-2 rounded bg-[#991B1B] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#7F1D1D]"
+            >
+              Retry
+            </button>
+          </div>
+        ) : queueItems.length === 0 ? (
           <div className="rounded-[10px] border border-dashed border-[#CBD5E1] bg-white p-4 text-center text-xs text-[#475569]">
-            No callers waiting in queue. Inbound &amp; AI-escalated calls from FreeSWITCH appear here automatically.
+            No active queues or waiting callers. Inbound &amp; AI-escalated calls from FreeSWITCH appear here automatically.
           </div>
         ) : (
-          queueItems.map((q) => (
-            <div
-              key={q.id}
-              className="rounded-lg border border-[#E2E8F0] bg-white p-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
-            >
-              <div className="font-mono text-[13px] font-medium">{q.caller_e164}</div>
-              <div className="mt-0.5 text-xs text-[#475569] [font-family:var(--font-hind-siliguri),sans-serif]">
-                {q.caller_name || "Caller"} · {q.queue_name || "General"}
+          queueItems.map((q) =>
+            q.caller_e164 ? (
+              <div
+                key={q.id}
+                className="rounded-lg border border-[#E2E8F0] bg-white p-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+              >
+                <div className="font-mono text-[13px] font-medium">{q.caller_e164}</div>
+                <div className="mt-0.5 text-xs text-[#475569] [font-family:var(--font-hind-siliguri),sans-serif] leading-[1.6]">
+                  {q.caller_name || "Caller"} · {q.queue_name || q.name || "General"}
+                </div>
+                <div className="mt-2 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                        q.source === "AI"
+                          ? "bg-[#EEF2FF] text-[#4F46E5]"
+                          : "bg-[#E0F2FE] text-[#0369A1]"
+                      }`}
+                    >
+                      {q.source === "AI" ? "From AI" : "Inbound"}
+                    </span>
+                    <span className="rounded-full bg-[#FEE2E2] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#B91C1C]">
+                      {formatClock(q.wait_seconds ?? 0)}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => answerCall()}
+                    className="rounded-md bg-[#0F766E] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#115E59]"
+                  >
+                    Answer
+                  </button>
+                </div>
               </div>
-              <div className="mt-2 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5">
+            ) : (
+              <div
+                key={q.id}
+                className="rounded-lg border border-[#E2E8F0] bg-white p-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="truncate text-[13px] font-semibold text-[#0F172A]">
+                    {q.name || `Queue #${q.id}`}
+                  </div>
                   <span
                     className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                      q.source === "AI"
-                        ? "bg-[#EEF2FF] text-[#4F46E5]"
-                        : "bg-[#E0F2FE] text-[#0369A1]"
+                      q.is_active === false
+                        ? "bg-[#F1F5F9] text-[#475569]"
+                        : "bg-[#DCFCE7] text-[#15803D]"
                     }`}
                   >
-                    {q.source === "AI" ? "From AI" : "Inbound"}
-                  </span>
-                  <span className="rounded-full bg-[#FEE2E2] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#B91C1C]">
-                    {formatClock(q.wait_seconds ?? 0)}
+                    {q.is_active === false ? "Paused" : "Active"}
                   </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => answerCall()}
-                  className="rounded-md bg-[#0F766E] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#115E59]"
-                >
-                  Answer
-                </button>
+                <div className="mt-1 text-xs text-[#475569]">
+                  Strategy: {q.strategy || "round-robin"} · SLA {q.sla_seconds ?? 30}s
+                </div>
               </div>
-            </div>
-          ))
+            )
+          )
         )}
       </div>
 
