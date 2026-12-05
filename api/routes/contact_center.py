@@ -1,4 +1,4 @@
-"""Human Contact Center API: Live DB-backed agent states, queues, AI-to-human handoff, call controls, supervisor monitor & SSE."""
+"""Human Contact Center API: Live DB-backed agent states, queues, AI-to-human handoff, validated call controls, supervisor monitor & SSE."""
 
 import os
 from typing import Literal
@@ -10,8 +10,19 @@ from pydantic import BaseModel, Field
 from api.constants import PUBLIC_HOST
 from api.db import db_client
 from api.services.auth.rbac import AuthContext, Role, require_roles
+from api.services.contact_center.call_ownership import (
+    assert_call_control_authorized,
+    clear_call_ownership,
+    register_call_ownership,
+)
 from api.services.contact_center.event_hub import cc_event_hub
-from api.services.voice.freeswitch_esl import ESLCommand, FreeSWITCHESLClient
+from api.services.voice.freeswitch_esl import (
+    ESLCommand,
+    ESLCommandError,
+    ESLConnectionError,
+    FreeSWITCHESLClient,
+    validate_call_uuid,
+)
 from api.utils.phone import normalize_phone_e164
 
 router = APIRouter(prefix="/cc", tags=["contact-center"])
@@ -23,16 +34,26 @@ def get_esl_client() -> FreeSWITCHESLClient:
     return _esl
 
 
-async def _execute_esl_or_503(esl: FreeSWITCHESLClient, cmd: ESLCommand) -> str | None:
-    """Execute ESL command against live FreeSWITCH when FREESWITCH_ESL_HOST is configured."""
+async def _execute_esl_or_error(esl: FreeSWITCHESLClient, cmd: ESLCommand) -> str | None:
+    """Execute ESL command against live FreeSWITCH when FREESWITCH_ESL_EXECUTE=true."""
     if os.getenv("FREESWITCH_ESL_EXECUTE", "false").lower() != "true":
         return None
     try:
         return await esl.send_command(cmd)
-    except Exception as exc:
+    except ESLCommandError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"FreeSWITCH rejected ESL command: {exc}",
+        ) from exc
+    except ESLConnectionError as exc:
         raise HTTPException(
             status_code=503,
             detail=f"FreeSWITCH ESL unreachable ({esl.host}:{esl.port}): {exc}",
+        ) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"FreeSWITCH ESL error ({esl.host}:{esl.port}): {exc}",
         ) from exc
 
 
@@ -72,6 +93,14 @@ class CallControlResponse(BaseModel):
 class SupervisorMonitorRequest(BaseModel):
     supervisor_uuid: str
     mode: Literal["listen", "whisper", "barge"]
+
+
+class DTMFRequest(BaseModel):
+    digits: str
+
+
+class TransferRequest(BaseModel):
+    queue_name: str
 
 
 class WrapUpRequest(BaseModel):
@@ -180,15 +209,22 @@ async def trigger_ai_to_human_handoff(
 ):
     try:
         caller_e164 = normalize_phone_e164(payload.caller_phone)
+        esl_cmd = esl.build_transfer_to_queue_command(
+            call_uuid=payload.call_uuid,
+            organization_id=ctx.organization_id,
+            queue_name=payload.queue_name,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    esl_cmd = esl.build_transfer_to_queue_command(
-        call_uuid=payload.call_uuid,
+    await _execute_esl_or_error(esl, esl_cmd)
+    await register_call_ownership(
+        payload.call_uuid,
         organization_id=ctx.organization_id,
+        caller_e164=caller_e164,
         queue_name=payload.queue_name,
+        state="queued",
     )
-    await _execute_esl_or_503(esl, esl_cmd)
     evt = cc_event_hub.publish(
         ctx.organization_id,
         "handoff.incoming",
@@ -219,8 +255,14 @@ async def hold_call(
     ),
     esl: FreeSWITCHESLClient = Depends(get_esl_client),
 ):
-    cmd = esl.build_hold_command(call_uuid=call_uuid, hold=hold)
-    await _execute_esl_or_503(esl, cmd)
+    try:
+        validate_call_uuid(call_uuid)
+        cmd = esl.build_hold_command(call_uuid=call_uuid, hold=hold)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    await assert_call_control_authorized(call_uuid, ctx)
+    await _execute_esl_or_error(esl, cmd)
     cc_event_hub.publish(
         ctx.organization_id,
         "call.hold_changed",
@@ -240,11 +282,81 @@ async def mute_call(
     ),
     esl: FreeSWITCHESLClient = Depends(get_esl_client),
 ):
-    cmd = esl.build_mute_command(call_uuid=call_uuid, mute=mute)
-    await _execute_esl_or_503(esl, cmd)
+    try:
+        validate_call_uuid(call_uuid)
+        cmd = esl.build_mute_command(call_uuid=call_uuid, mute=mute)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    await assert_call_control_authorized(call_uuid, ctx)
+    await _execute_esl_or_error(esl, cmd)
     return CallControlResponse(
         call_uuid=call_uuid, action="mute" if mute else "unmute", esl_command=cmd.format_api()
     )
+
+
+@router.post("/calls/{call_uuid}/dtmf", response_model=CallControlResponse)
+async def send_call_dtmf(
+    call_uuid: str,
+    payload: DTMFRequest,
+    ctx: AuthContext = Depends(
+        require_roles(Role.AGENT, Role.SUPERVISOR, Role.ORG_ADMIN, Role.SUPER_ADMIN)
+    ),
+    esl: FreeSWITCHESLClient = Depends(get_esl_client),
+):
+    try:
+        validate_call_uuid(call_uuid)
+        cmd = esl.build_dtmf_command(call_uuid=call_uuid, digits=payload.digits)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    await assert_call_control_authorized(call_uuid, ctx)
+    await _execute_esl_or_error(esl, cmd)
+    return CallControlResponse(call_uuid=call_uuid, action="dtmf", esl_command=cmd.format_api())
+
+
+@router.post("/calls/{call_uuid}/transfer", response_model=CallControlResponse)
+async def transfer_call(
+    call_uuid: str,
+    payload: TransferRequest,
+    ctx: AuthContext = Depends(
+        require_roles(Role.AGENT, Role.SUPERVISOR, Role.ORG_ADMIN, Role.SUPER_ADMIN)
+    ),
+    esl: FreeSWITCHESLClient = Depends(get_esl_client),
+):
+    try:
+        validate_call_uuid(call_uuid)
+        cmd = esl.build_transfer_to_queue_command(
+            call_uuid=call_uuid,
+            organization_id=ctx.organization_id,
+            queue_name=payload.queue_name,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    await assert_call_control_authorized(call_uuid, ctx)
+    await _execute_esl_or_error(esl, cmd)
+    return CallControlResponse(call_uuid=call_uuid, action="transfer", esl_command=cmd.format_api())
+
+
+@router.post("/calls/{call_uuid}/hangup", response_model=CallControlResponse)
+async def hangup_call(
+    call_uuid: str,
+    ctx: AuthContext = Depends(
+        require_roles(Role.AGENT, Role.SUPERVISOR, Role.ORG_ADMIN, Role.SUPER_ADMIN)
+    ),
+    esl: FreeSWITCHESLClient = Depends(get_esl_client),
+):
+    try:
+        validate_call_uuid(call_uuid)
+        cmd = esl.build_hangup_command(call_uuid=call_uuid)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    await assert_call_control_authorized(call_uuid, ctx)
+    await _execute_esl_or_error(esl, cmd)
+    await clear_call_ownership(call_uuid)
+    return CallControlResponse(call_uuid=call_uuid, action="hangup", esl_command=cmd.format_api())
 
 
 @router.post("/calls/{call_uuid}/wrap-up")
@@ -255,6 +367,12 @@ async def submit_wrap_up(
         require_roles(Role.AGENT, Role.SUPERVISOR, Role.ORG_ADMIN, Role.SUPER_ADMIN)
     ),
 ):
+    try:
+        validate_call_uuid(call_uuid)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    await assert_call_control_authorized(call_uuid, ctx)
     wrap = await db_client.create_wrap_up(
         ctx.organization_id,
         call_uuid=call_uuid,
@@ -289,12 +407,18 @@ async def supervisor_monitor_call(
     ctx: AuthContext = Depends(require_roles(Role.SUPERVISOR, Role.ORG_ADMIN, Role.SUPER_ADMIN)),
     esl: FreeSWITCHESLClient = Depends(get_esl_client),
 ):
-    cmd = esl.build_supervisor_monitor_command(
-        supervisor_uuid=payload.supervisor_uuid,
-        target_call_uuid=call_uuid,
-        mode=payload.mode,
-    )
-    await _execute_esl_or_503(esl, cmd)
+    try:
+        validate_call_uuid(call_uuid)
+        cmd = esl.build_supervisor_monitor_command(
+            supervisor_uuid=payload.supervisor_uuid,
+            target_call_uuid=call_uuid,
+            mode=payload.mode,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    await assert_call_control_authorized(call_uuid, ctx)
+    await _execute_esl_or_error(esl, cmd)
     await db_client.create_audit_log(
         ctx.organization_id,
         actor_user_id=ctx.user.id,

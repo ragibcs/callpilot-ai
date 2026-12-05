@@ -9,6 +9,11 @@ from typing import Awaitable, Callable
 from loguru import logger
 
 from api.db import db_client
+from api.services.contact_center.call_ownership import (
+    assign_call_agent,
+    clear_call_ownership,
+    register_call_ownership,
+)
 from api.services.contact_center.event_hub import cc_event_hub
 from api.services.storage import storage_fs
 
@@ -82,12 +87,19 @@ async def handle_esl_event(evt: ESLEvent) -> None:
         return
 
     if evt.event_name == "CHANNEL_ANSWER":
+        caller_e164 = evt.headers.get("Caller-Caller-ID-Number", "")
+        await register_call_ownership(
+            evt.call_uuid,
+            organization_id=evt.organization_id,
+            caller_e164=caller_e164,
+            state="active",
+        )
         cc_event_hub.publish(
             evt.organization_id,
             "call.answered",
             {
                 "call_uuid": evt.call_uuid,
-                "caller": evt.headers.get("Caller-Caller-ID-Number", ""),
+                "caller": caller_e164,
                 "callee": evt.headers.get("Caller-Destination-Number", ""),
             },
         )
@@ -102,6 +114,9 @@ async def handle_esl_event(evt: ESLEvent) -> None:
             },
         )
     elif evt.event_name == "CUSTOM":
+        agent_raw = evt.headers.get("variable_callpilot_agent_user_id") or evt.headers.get("CC-Agent", "")
+        if agent_raw.isdigit():
+            await assign_call_agent(evt.call_uuid, evt.organization_id, int(agent_raw))
         cc_event_hub.publish(
             evt.organization_id,
             "callcenter.info",
@@ -120,6 +135,8 @@ async def handle_esl_event(evt: ESLEvent) -> None:
         callee = evt.headers.get("Caller-Destination-Number") or "+8809612000111"
         direction = "OUTBOUND" if evt.headers.get("Call-Direction") == "outbound" else "INBOUND"
         disclosure = evt.headers.get("variable_callpilot_disclosure_played", "true").lower() == "true"
+
+        await clear_call_ownership(evt.call_uuid)
 
         s3_key = await _upload_and_cleanup_recording(evt.organization_id, evt.call_uuid)
         await db_client.upsert_cdr(

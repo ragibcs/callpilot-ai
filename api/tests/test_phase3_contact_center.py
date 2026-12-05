@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from api.routes.contact_center import router as cc_router
 from api.services.auth.rbac import AuthContext, Role, get_auth_context
+from api.services.contact_center.call_ownership import register_call_ownership
 from api.services.contact_center.event_hub import ContactCenterEventHub
 
 
@@ -60,7 +61,9 @@ def test_ai_to_human_handoff_and_call_controls():
     assert hold_res.json()["esl_command"] == "api uuid_hold call-bd-100"
 
 
-def test_supervisor_monitor_rbac_and_audit_log():
+async def test_supervisor_monitor_rbac_and_audit_log():
+    await register_call_ownership("call-bd-100", organization_id=1)
+
     # AGENT must be rejected with 403
     agent_client = TestClient(_app_for_role(Role.AGENT))
     r_agent = agent_client.post(
