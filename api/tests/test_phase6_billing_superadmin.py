@@ -91,6 +91,9 @@ def test_superadmin_suspend_and_audited_impersonation_rbac():
     # SUPER_ADMIN succeeds and writes immutable audit logs
     sa_client = TestClient(_app_for(Role.SUPER_ADMIN))
     mock_db = SimpleNamespace(
+        get_org_subscription=AsyncMock(
+            return_value=SimpleNamespace(plan_code="enterprise", status="active")
+        ),
         upsert_org_subscription=AsyncMock(),
         create_audit_log=AsyncMock(),
     )

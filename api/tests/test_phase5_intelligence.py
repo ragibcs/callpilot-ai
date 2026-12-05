@@ -73,9 +73,22 @@ def test_audited_recording_download_and_btrc_export_rbac():
                 )
             ]
         ),
+        get_cdr_by_uuid=AsyncMock(
+            return_value=SimpleNamespace(
+                call_uuid="call-uuid-1",
+                recording_s3_key="1/recordings/call-uuid-1.wav",
+            )
+        ),
         create_audit_log=AsyncMock(),
     )
-    with patch("api.routes.call_intelligence.db_client", mock_db):
+    with (
+        patch("api.routes.call_intelligence.db_client", mock_db),
+        patch(
+            "api.routes.call_intelligence.storage_fs.aget_signed_url",
+            new_callable=AsyncMock,
+            return_value="http://minio:9000/voice-audio/1/recordings/call-uuid-1.wav?sig=test",
+        ),
+    ):
         r_csv = analyst_client.get("/api/v1/calls/export/btrc-csv")
         assert r_csv.status_code == 200
         assert "retention_until_dhaka" in r_csv.text

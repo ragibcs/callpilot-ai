@@ -318,7 +318,7 @@ class CampaignCallDispatcher:
             dnd_set = await db_client.get_active_dnd_set(campaign.organization_id)
             consented_set = await db_client.get_consented_phone_set(campaign.organization_id)
             dial_decision = check_outbound_dial_allowed(
-                phone_number,
+                raw_phone=phone_number,
                 dnd_set=dnd_set,
                 consented_set=consented_set,
             )
@@ -329,18 +329,13 @@ class CampaignCallDispatcher:
 
             sub = await db_client.get_org_subscription(campaign.organization_id)
             if sub is not None:
-                if getattr(sub, "status", "active") == "suspended":
-                    raise ValueError(
-                        f"Organization {campaign.organization_id} subscription is suspended"
-                    )
-                quota = check_local_quota(
-                    plan_code=sub.plan_code,
+                quota_ok, quota_reason = check_local_quota(
                     minutes_used=int(sub.minutes_used or 0),
-                    active_calls=0,
-                    active_seats=0,
+                    plan_code=sub.plan_code,
+                    status=getattr(sub, "status", "active"),
                 )
-                if not quota.allowed:
-                    raise ValueError(f"Outbound dial blocked by local quota ({quota.reason})")
+                if not quota_ok:
+                    raise ValueError(f"Outbound dial blocked by local quota ({quota_reason})")
 
             split = campaign_split(campaign)
             variant = pick_variant(split, phone_number)
