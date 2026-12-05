@@ -77,4 +77,4 @@ ERROR: redis.mode=external but secrets.redisUrl is empty.
 {{- end }}
 
 For troubleshooting and topology examples see
-deploy/helm/dograh/README.md and examples/.
+deploy/helm/callpilot/README.md and examples/.

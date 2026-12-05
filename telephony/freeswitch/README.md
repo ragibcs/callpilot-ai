@@ -26,7 +26,7 @@ tree onto a FreeSWITCH you built yourself.
 | `modules.conf` | The 26 modules that build compiles. The build fails if the shipped `modules.conf.xml` loads anything not on the list |
 | `docker-entrypoint.sh` | Injects a deployment's own values into the shipped configuration at every container start. Its header comment is the contract |
 | `assert-audio-stream.sh` | Fails the build if the built `mod_audio_stream` does not declare SpeexDSP |
-| `build.sh` | Builds `rasonyang/freeswitch-aicc` by hand, tagged with the application's release tag. A release is published by `.github/workflows/release.yml`, not by this script |
+| `build.sh` | Builds `callpilot-freeswitch` locally from source. |
 | `DOCKERHUB.md` | The image's own documentation: every environment variable, port and volume |
 
 Nothing is patched at runtime. It used to be: a third-party image was turned
@@ -41,18 +41,7 @@ nothing else.
 for a switch assembled by hand.
 
 * The application's migrations applied, so the `luacc` views exist.
-* The read-only database role created:
-  `psql "$AICC_DATABASE_URL" -v lua_password="'…'" -f deploy/sql/lua_role.sql`
-  That file is in the repository and **not in the release image**, which carries
-  the executable and nothing else — it is distroless, with no shell to run a
-  script with anyway. Fetch it at the exact tag being deployed — the path carries the tag, so
-  a release candidate is `v0.1.0-rc.1`, not `v0.1.0`, and the wrong one is a
-  404 rather than a wrong file:
-  `curl -fsSLO https://raw.githubusercontent.com/rasonyang/ai-native-callcenter/<tag>/deploy/sql/lua_role.sql`.
-  It has to run as a superuser and after the migrations, because it grants on
-  the `luacc` views. With PostgreSQL in a container and no client on the host,
-  the same thing through the container is
-  `docker cp lua_role.sql <db>:/tmp/ && docker exec <db> psql -U aicc -d aicc -v lua_password="'…'" -f /tmp/lua_role.sql`.
+* The read-only database role created (when running Lua SQL mode rather than `CALLPILOT_STANDALONE_FREESWITCH=true`).
 * **A database of its own for mod_callcenter.** It creates unqualified
   `agents`/`tiers`/`members` tables in `public`, which collide with the
   application's, so it gets `aicc_fs` rather than sharing.
@@ -71,10 +60,7 @@ scripts and the application's migrations share the `luacc.*` contract and have
 to be released together. `FS_REF` only selects the FreeSWITCH source. The build
 context is this directory, not the repository root.
 
-A release does not come from `make fs-push`. Pushing a `v*` tag runs
-`.github/workflows/release.yml`, which builds this image on one native runner
-per architecture and publishes `rasonyang/freeswitch-aicc:<tag>` beside
-`rasonyang/ai-native-callcenter:<tag>`, both from the tagged commit.
+A release does not come from `make fs-push`; manual builds produce `callpilot-freeswitch:<tag>`.
 `make fs-push` is for a manual build.
 
 Nothing is read from the machine running the build. The FreeSWITCH sources
@@ -84,10 +70,10 @@ the Dockerfile names, and the sound tarballs are verified by sha256. A push
 from a dirty working tree is refused, because the image is labelled with the
 commit it came from and that label would name a commit nobody can check out.
 
-`mod_audio_stream` is compiled in the builder stage from our fork
-(`rasonyang/mod_audio_stream`) at a pinned commit, with its `libs/libwsc`
-submodule pinned too, and `assert-audio-stream.sh` checks the result before it
-is copied into the runtime stage. That check is on the module's `DT_NEEDED`
+`mod_audio_stream` is compiled in the builder stage at a pinned commit, with
+its `libs/libwsc` submodule pinned too, and `assert-audio-stream.sh` checks the
+result before it is copied into the runtime stage. That check is on the
+module's `DT_NEEDED`
 entry rather than on its symbols: undefined `speex_resampler_*` symbols are
 normal and resolve at load from FreeSWITCH's own copy, so a module that never
 linked SpeexDSP loads happily and then resamples nothing while claiming to — a

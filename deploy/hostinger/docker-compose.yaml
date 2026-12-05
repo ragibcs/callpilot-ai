@@ -66,8 +66,7 @@ services:
       - app-network
 
   minio:
-    # Built from the community MinIO fork by github.com/dograh-hq/minio; upstream
-    # MinIO no longer publishes images.
+    # S3-compatible object storage for call recordings and KB documents.
     image: ${REGISTRY:-dograhai}/minio:2026.09.22
     container_name: minio
     restart: unless-stopped

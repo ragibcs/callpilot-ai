@@ -1,20 +1,13 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Builds rasonyang/freeswitch-aicc from this repository.
+# Builds callpilot-freeswitch from this repository.
 #
-#   VERSION=v0.1.0 freeswitch/build.sh
+#   VERSION=v0.1.0 telephony/freeswitch/build.sh
 #
-# The image carries the application's release tag, not the FreeSWITCH version:
-# rasonyang/freeswitch-aicc:v0.1.0 and rasonyang/ai-native-callcenter:v0.1.0
-# come from the same commit. The switch's Lua scripts and the application's
-# migrations share the luacc.* contract, so a change to either needs a new tag
-# on both, and a FreeSWITCH-versioned tag gave a changed scripts/ nothing to be
-# named by. There is no latest: a tag that moves cannot be named.
-#
-# A release does not use this script: .github/workflows/release.yml builds and
-# pushes rasonyang/freeswitch-aicc:<tag> beside the application image, from the
-# tagged commit, with the same build args. This script is for a manual build.
+# The image carries the application's release tag alongside callpilot-api.
+# Every build embeds pinned FreeSWITCH, Sofia-SIP, SpanDSP, mod_audio_stream,
+# and CallPilot Bangla/English disclosure WAV files.
 #
 # There is no staging step. The build context is freeswitch/ as it is in the
 # working tree, and everything else the image needs — the FreeSWITCH sources,
@@ -49,7 +42,7 @@ if [ -z "$VERSION" ]; then
   echo "VERSION is required: the release tag the image is published under, e.g. VERSION=v0.1.0" >&2
   exit 1
 fi
-IMAGE="${IMAGE:-rasonyang/freeswitch-aicc}"
+IMAGE="${IMAGE:-callpilot-freeswitch}"
 FS_REF="${FS_REF:-v1.11.4}"
 PLATFORM="${PLATFORM:-linux/amd64,linux/arm64}"
 LOAD="${LOAD:-}"

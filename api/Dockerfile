@@ -143,9 +143,9 @@ COPY --chown=dograh:dograh ./api ./api
 #   run_*.sh                 — per-service entrypoints used by the Helm chart,
 #     which runs each workload (web, arq-worker, ari-manager,
 #     campaign-orchestrator, migrate) as its own pod. Keep this list in sync
-#     with the command:[] entries in deploy/helm/dograh/templates/*.yaml.
+#     with the command:[] entries in deploy/helm/callpilot/templates/*.yaml.
 #   drain_web.sh             — web pod preStop hook (call-safe scale-down); see
-#     lifecycle.preStop in deploy/helm/dograh/templates/web-deployment.yaml.
+#     lifecycle.preStop in deploy/helm/callpilot/templates/web-deployment.yaml.
 COPY --chown=dograh:dograh \
      ./scripts/start_services_docker.sh \
      ./scripts/run_migrate.sh \

@@ -11,10 +11,9 @@ The language is picked from a fixed map: `zh` plays `zh/`, anything else plays
 
 `<sounds_dir>/aicc/<lang>/bot-unavailable.wav`, with `<lang>` one of `zh` or `en`.
 Each file is 8 kHz, mono, 16-bit PCM WAV (RIFF, format tag 1), 1.5 to 8 s, peak
-about -3 dBFS, with roughly 100 ms of padding at each end. `sounds_test.go`
-checks the format, the length and that neither end has more than 200 ms of
-silence. Only the `.wav` files live in `zh/` and `en/`: the Docker build
-excludes `sounds/aicc/*.*` and copies the directories.
+about -3 dBFS, with roughly 100 ms of padding at each end. Only the `.wav` files
+live in `zh/` and `en/`: the Docker build excludes `sounds/aicc/*.*` and copies
+the directories.
 
 ## Prompts
 

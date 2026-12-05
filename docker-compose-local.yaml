@@ -45,8 +45,7 @@ services:
       - app-network
 
   minio:
-    # Built from the community MinIO fork by github.com/dograh-hq/minio; upstream
-    # MinIO no longer publishes images.
+    # S3-compatible object storage for call recordings and KB documents.
     image: docker.io/dograhai/minio:2026.09.22
     command: server /data --console-address ":9001"
     environment:

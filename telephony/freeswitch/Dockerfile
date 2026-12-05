@@ -247,10 +247,10 @@ ENV DEBIAN_FRONTEND=noninteractive
 # image.source is this repository, because the recipe and the configuration are
 # what make this image what it is; freeswitch.upstream keeps the provenance of
 # the code it compiles. image.revision is the aicc commit build.sh was run at.
-LABEL org.opencontainers.image.title="freeswitch-aicc" \
-      org.opencontainers.image.description="FreeSWITCH built for the AI-native call center, with mod_audio_stream" \
+LABEL org.opencontainers.image.title="callpilot-freeswitch" \
+      org.opencontainers.image.description="FreeSWITCH built for CallPilot AI with mod_audio_stream and disclosure audio" \
       org.opencontainers.image.licenses="Apache-2.0" \
-      org.opencontainers.image.source="https://github.com/rasonyang/ai-native-callcenter" \
+      org.opencontainers.image.source="https://github.com/ragibcs/callpilot-ai" \
       org.opencontainers.image.revision="${GIT_REVISION}" \
       org.opencontainers.image.version="${VERSION}" \
       freeswitch.upstream="https://github.com/signalwire/freeswitch" \

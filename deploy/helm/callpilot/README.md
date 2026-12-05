@@ -1,9 +1,8 @@
-# Dograh Helm chart
+# CallPilot AI Helm Chart
 
-Deploys Dograh on Kubernetes with decomposed backend workloads (web,
-ARQ workers, telephony singleton, campaign singleton), Next.js UI, and
-coturn for WebRTC media relay. Implements the architecture defined in
-`HELM_DEPLOYMENT_PLAN.md` at the repo root.
+Deploys CallPilot AI on Kubernetes with decomposed backend workloads (web,
+ARQ workers, telephony edge, campaign orchestrator), Next.js UI, and
+coturn for WebRTC media relay.
 
 ## Status
 
@@ -13,13 +12,10 @@ exercised against a live cluster.
 ## Quick start
 
 ```bash
-cd deploy/helm/dograh
+cd deploy/helm/callpilot
 
 # Install with defaults (all internal deps, Gateway API exposure).
-# The bundled Postgres/Redis/MinIO are in-chart manifests (official Postgres and
-# Redis images, dograh's MinIO build) — no `helm dependency` / subchart pull step
-# needed.
-helm install dograh . \
+helm install callpilot . \
   --set secrets.ossJwtSecret="$(openssl rand -hex 32)" \
   --set secrets.turnSecret="$(openssl rand -hex 32)" \
   --set exposure.gatewayApi.gatewayClassName=istio
