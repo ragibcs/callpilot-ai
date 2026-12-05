@@ -50,7 +50,14 @@ export default function SignupPage() {
         body: JSON.stringify({ token: res.data.token, user: res.data.user }),
       });
 
-      window.location.href = "/after-sign-in";
+      try {
+        window.localStorage.setItem("callpilot_token", res.data.token);
+        window.localStorage.setItem("callpilot_user", JSON.stringify(res.data.user));
+      } catch {
+        // ignore storage restrictions
+      }
+
+      window.location.href = "/dashboard";
     } catch {
       toast.error("An error occurred. Please try again.");
     } finally {

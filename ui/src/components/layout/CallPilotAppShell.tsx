@@ -4,15 +4,19 @@ import {
   BarChart3,
   BookOpen,
   Bot,
+  CreditCard,
   Headphones,
   LayoutDashboard,
+  LogOut,
   Megaphone,
   PanelLeftClose,
   PanelLeftOpen,
+  Phone,
   PhoneCall,
   Search,
   Settings,
   Shield,
+  SlidersHorizontal,
   Users,
 } from "lucide-react";
 import Link from "next/link";
@@ -31,7 +35,10 @@ const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   crm: Users,
   analytics: BarChart3,
   settings: Settings,
+  telephony: Phone,
+  billing: CreditCard,
   superadmin: Shield,
+  environment: SlidersHorizontal,
 };
 
 const GROUP_ORDER: NavItem["group"][] = [
@@ -48,16 +55,20 @@ export interface CallPilotAppShellProps {
   organizationName?: string;
   planLabel?: string;
   userInitials?: string;
+  userEmail?: string;
   queuedCallsCount?: number;
+  onSignOut?: () => void;
 }
 
 export function CallPilotAppShell({
   children,
   role = "ORG_ADMIN",
   organizationName = "CallPilot Workspace",
-  planLabel = "Enterprise",
+  planLabel = "CallPilot AI",
   userInitials = "CP",
+  userEmail,
   queuedCallsCount = 0,
+  onSignOut,
 }: CallPilotAppShellProps) {
   const pathname = usePathname() || "/dashboard";
   const [collapsed, setCollapsed] = useState(false);
@@ -85,19 +96,26 @@ export function CallPilotAppShell({
           collapsed ? "w-16" : "w-60"
         } flex flex-none flex-col border-r border-[#E2E8F0] bg-white p-3 transition-all dark:border-[#334155] dark:bg-[#111827]`}
       >
-        <div className="mb-3 flex items-center gap-2.5 rounded-[10px] border border-[#E2E8F0] p-2 dark:border-[#334155]">
-          <div className="grid h-7 w-7 flex-none place-items-center rounded-lg bg-[#0F766E] text-sm font-bold text-white">
-            C
-          </div>
+        <Link
+          href="/dashboard"
+          className="mb-3 flex items-center gap-2.5 rounded-[10px] border border-[#E2E8F0] p-2 hover:border-[#0F766E] dark:border-[#334155]"
+        >
+          <img
+            src="/callpilot-mark.svg"
+            alt="CallPilot AI"
+            className="h-8 w-8 flex-none rounded-lg"
+          />
           {!collapsed && (
             <div className="min-w-0 flex-1">
-              <div className="truncate text-sm font-semibold">{organizationName}</div>
-              <span className="inline-block rounded-full bg-[#EEF2FF] px-2 text-[11px] font-semibold text-[#4F46E5]">
+              <div className="truncate text-sm font-semibold text-[#0F172A] dark:text-[#F8FAFC]">
+                {organizationName}
+              </div>
+              <span className="inline-block rounded-full bg-[#F0FDFA] px-2 text-[11px] font-semibold text-[#0F766E] dark:bg-[#0F766E]/20 dark:text-[#14B8A6]">
                 {planLabel}
               </span>
             </div>
           )}
-        </div>
+        </Link>
 
         <nav className="flex-1 space-y-3 overflow-y-auto">
           {Array.from(grouped.entries()).map(([groupName, items]) => (
@@ -184,11 +202,24 @@ export function CallPilotAppShell({
           </button>
 
           <div
-            title={`Role: ${role}`}
+            title={userEmail ? `${userEmail} (${role})` : `Role: ${role}`}
             className="grid h-7 w-7 place-items-center rounded-lg bg-[#4F46E5] text-xs font-bold text-white"
           >
             {userInitials}
           </div>
+
+          {onSignOut && (
+            <button
+              type="button"
+              onClick={onSignOut}
+              title="Sign out"
+              aria-label="Sign out"
+              className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] px-2 py-1 text-xs font-medium text-[#475569] hover:border-[#B91C1C] hover:text-[#B91C1C] dark:border-[#334155] dark:text-[#94A3B8]"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Sign out</span>
+            </button>
+          )}
         </header>
 
         <main className="flex-1 p-6">{children}</main>

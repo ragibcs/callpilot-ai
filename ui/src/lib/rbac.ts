@@ -46,7 +46,7 @@ export const CALLPILOT_NAV_ITEMS: NavItem[] = [
   {
     id: "knowledge-base",
     label: "Knowledge Base",
-    href: "/files",
+    href: "/knowledge-base",
     group: "AI & Automation",
     roles: ["SUPER_ADMIN", "ORG_ADMIN", "SUPERVISOR", "ANALYST"],
   },
@@ -67,13 +67,27 @@ export const CALLPILOT_NAV_ITEMS: NavItem[] = [
   {
     id: "analytics",
     label: "Analytics",
-    href: "/reports",
+    href: "/analytics",
     group: "Customers",
     roles: ["SUPER_ADMIN", "ORG_ADMIN", "SUPERVISOR", "AGENT", "ANALYST"],
   },
   {
+    id: "telephony",
+    label: "Telephony & SIP",
+    href: "/settings/telephony",
+    group: "Administration",
+    roles: ["SUPER_ADMIN", "ORG_ADMIN"],
+  },
+  {
+    id: "billing",
+    label: "Billing & Usage",
+    href: "/settings/billing",
+    group: "Administration",
+    roles: ["SUPER_ADMIN", "ORG_ADMIN"],
+  },
+  {
     id: "settings",
-    label: "Settings",
+    label: "General Settings",
     href: "/settings",
     group: "Administration",
     roles: ["SUPER_ADMIN", "ORG_ADMIN"],

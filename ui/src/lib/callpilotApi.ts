@@ -1,4 +1,6 @@
-const API_BASE = process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:8000";
+const API_BASE =
+  process.env.NEXT_PUBLIC_BACKEND_URL ||
+  (typeof window !== "undefined" ? "" : "http://localhost:8000");
 
 export function getAuthHeaders(): Record<string, string> {
   if (typeof window === "undefined") return {};
