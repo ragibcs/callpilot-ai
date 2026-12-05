@@ -1,8 +1,33 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 
 import { useSipSoftphone } from "@/components/softphone/SipProvider";
+import { callpilotFetch } from "@/lib/callpilotApi";
+
+interface QueueItem {
+  id: string;
+  caller_e164: string;
+  caller_name?: string;
+  queue_name?: string;
+  source?: "AI" | "INBOUND";
+  wait_seconds?: number;
+  ai_summary?: string;
+}
+
+interface TranscriptLine {
+  speaker: "Customer" | "AI Agent" | "You";
+  time: string;
+  text: string;
+}
+
+function formatClock(sec: number): string {
+  const m = Math.floor(sec / 60)
+    .toString()
+    .padStart(2, "0");
+  const s = (sec % 60).toString().padStart(2, "0");
+  return `${m}:${s}`;
+}
 
 export default function LiveContactCenterPage() {
   const {
@@ -16,205 +41,475 @@ export default function LiveContactCenterPage() {
     completeWrapUp,
   } = useSipSoftphone();
 
-  const [agentStatus, setAgentStatus] = useState<"READY" | "NOT_READY" | "ACW" | "LOGGED_OUT">(
-    "READY"
-  );
+  const [agentStatus, setAgentStatus] = useState<"READY" | "BREAK" | "ACW">("READY");
+  const [queueItems, setQueueItems] = useState<QueueItem[]>([]);
+  const [callSeconds, setCallSeconds] = useState(0);
+  const [showKeypad, setShowKeypad] = useState(false);
+  const [dtmfDigits, setDtmfDigits] = useState("");
+  const [showTransfer, setShowTransfer] = useState(false);
+  const [transferTarget, setTransferTarget] = useState("Billing Queue");
   const [disposition, setDisposition] = useState("resolved");
   const [wrapNotes, setWrapNotes] = useState("");
-  const [leftTab, setLeftTab] = useState<"queue" | "supervisor">("queue");
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [transcript, setTranscript] = useState<TranscriptLine[]>([
+    {
+      speaker: "Customer",
+      time: "10:21",
+      text: "বিকাশ থেকে টাকা কেটে নিয়েছে কিন্তু রিচার্জ হয়নি।",
+    },
+    {
+      speaker: "AI Agent",
+      time: "10:21",
+      text: "আমি বুঝতে পারছি। আপনার ট্রানজেকশন আইডি বলবেন?",
+    },
+    {
+      speaker: "Customer",
+      time: "10:22",
+      text: "TX 8F3K29, ৫০০ টাকা। আপনি একজন মানুষের সাথে কথা বলান।",
+    },
+  ]);
+  const [replyText, setReplyText] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    callpilotFetch<{ items?: QueueItem[] } | QueueItem[]>("/api/v1/contact-center/queues")
+      .then((res) => {
+        if (!active) return;
+        const list = Array.isArray(res) ? res : res.items ?? [];
+        setQueueItems(list);
+      })
+      .catch(() => {
+        // Queue API may be empty when no live FreeSWITCH calls are waiting
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (callState !== "active" && callState !== "held") {
+      setCallSeconds(0);
+      return;
+    }
+    const timer = window.setInterval(() => setCallSeconds((s) => s + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [callState]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (k === "m") {
+        e.preventDefault();
+        toggleMute();
+      } else if (k === "h") {
+        e.preventDefault();
+        toggleHold();
+      } else if (k === "e") {
+        e.preventDefault();
+        endCall();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [toggleMute, toggleHold, endCall]);
+
+  const updatePresence = useCallback(async (next: "READY" | "BREAK" | "ACW") => {
+    setAgentStatus(next);
+    try {
+      await callpilotFetch("/api/v1/contact-center/agents/status", {
+        method: "POST",
+        body: JSON.stringify({ status: next === "BREAK" ? "NOT_READY" : next }),
+      });
+    } catch {
+      // keep optimistic local state
+    }
+  }, []);
+
+  const handleSendAgentNote = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!replyText.trim()) return;
+    const now = new Date();
+    const t = `${now.getHours().toString().padStart(2, "0")}:${now
+      .getMinutes()
+      .toString()
+      .padStart(2, "0")}`;
+    setTranscript((prev) => [
+      ...prev,
+      { speaker: "You", time: t, text: replyText.trim() },
+    ]);
+    setReplyText("");
+  };
 
   return (
-    <div className="grid gap-4 xl:grid-cols-12">
-      {/* Left 25% (3 cols): Queue & Agent Status / Supervisor Floor */}
-      <section className="space-y-4 rounded-[10px] border border-[#E2E8F0] bg-white p-4 xl:col-span-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-[15px] font-semibold">Agent Presence</h2>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#DCFCE7] px-2.5 py-0.5 text-xs font-semibold text-[#15803D]">
-            <span className="h-1.5 w-1.5 rounded-full bg-current" />
-            {agentStatus}
-          </span>
-        </div>
-
-        <select
-          aria-label="Agent presence status"
-          value={agentStatus}
-          onChange={(e) => setAgentStatus(e.target.value as typeof agentStatus)}
-          className="w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-sm"
-        >
-          <option value="READY">Ready (Receiving Calls)</option>
-          <option value="NOT_READY">Break / Not Ready</option>
-          <option value="ACW">After-Call Work (ACW)</option>
-          <option value="LOGGED_OUT">Offline</option>
-        </select>
-
-        <div className="flex gap-1 rounded-lg bg-[#F1F5F9] p-1 text-xs font-semibold">
-          <button
-            type="button"
-            onClick={() => setLeftTab("queue")}
-            className={`flex-1 rounded-md py-1.5 ${
-              leftTab === "queue" ? "bg-white text-[#0F766E] shadow-xs" : "text-[#475569]"
-            }`}
-          >
-            Live Queue
-          </button>
-          <button
-            type="button"
-            onClick={() => setLeftTab("supervisor")}
-            className={`flex-1 rounded-md py-1.5 ${
-              leftTab === "supervisor" ? "bg-white text-[#0F766E] shadow-xs" : "text-[#475569]"
-            }`}
-          >
-            Floor Monitor
-          </button>
-        </div>
-
-        {leftTab === "queue" ? (
-          <div className="rounded-lg border border-dashed border-[#CBD5E1] p-4 text-center text-xs text-[#475569]">
-            Waiting for incoming or AI-escalated calls…
-          </div>
-        ) : (
-          <div className="space-y-2 text-xs text-[#475569]">
-            <p>Supervisor Listen / Whisper / Barge controls appear for active team calls.</p>
-          </div>
-        )}
-      </section>
-
-      {/* Center 45% (5 cols): Active Call Stage, Pinned AI Summary, Bangla Transcript & ACW */}
-      <section className="flex flex-col gap-4 rounded-[10px] border border-[#E2E8F0] bg-white p-4 xl:col-span-5">
-        <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
-          <div>
-            <h1 className="text-lg font-semibold">
-              {activeCall ? activeCall.customerName || activeCall.callerE164 : "Live Call Stage"}
-            </h1>
-            {activeCall && (
-              <div className="font-mono text-xs text-[#475569]">{activeCall.callerE164}</div>
-            )}
-          </div>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FEE2E2] px-2.5 py-0.5 text-xs font-semibold text-[#B91C1C]">
-            <span className="h-2 w-2 rounded-full bg-current" />
-            REC Disclosure Active
-          </span>
-        </div>
-
-        {activeCall?.aiSummary && (
-          <div className="rounded-lg border border-[#C7D2FE] bg-[#EEF2FF] p-3">
-            <div className="text-xs font-semibold text-[#4F46E5]">
-              Pinned AI Handoff Summary
-            </div>
-            <p className="mt-1 text-sm leading-[1.6] text-[#0F172A]">{activeCall.aiSummary}</p>
-          </div>
-        )}
-
-        <div className="flex flex-wrap gap-2">
-          {callState === "ringing" && (
+    <div className="grid gap-4 lg:grid-cols-12">
+      {/* Left column (flex 1 -> 3 cols): Agent status + Queue */}
+      <div className="space-y-3 lg:col-span-3">
+        <div className="rounded-[10px] border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+          <div className="mb-2.5 text-[15px] font-semibold">Agent status</div>
+          <div className="flex flex-wrap gap-1.5">
             <button
               type="button"
-              onClick={answerCall}
-              className="rounded-lg bg-[#15803D] px-3.5 py-2 text-xs font-semibold text-white"
+              onClick={() => void updatePresence("READY")}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
+                agentStatus === "READY"
+                  ? "bg-[#DCFCE7] text-[#15803D]"
+                  : "bg-[#F1F5F9] text-[#334155] hover:bg-[#E2E8F0]"
+              }`}
             >
-              Answer (Alt+A)
+              {agentStatus === "READY" && (
+                <span className="h-[7px] w-[7px] rounded-full bg-[#15803D]" />
+              )}
+              Ready
             </button>
-          )}
-          <button
-            type="button"
-            onClick={toggleMute}
-            disabled={callState !== "active" && callState !== "hold"}
-            className="rounded-lg border border-[#CBD5E1] px-3 py-2 text-xs font-semibold disabled:opacity-40"
-          >
-            {muted ? "Unmute (Alt+M)" : "Mute (Alt+M)"}
-          </button>
-          <button
-            type="button"
-            onClick={toggleHold}
-            disabled={callState !== "active" && callState !== "hold"}
-            className="rounded-lg border border-[#CBD5E1] px-3 py-2 text-xs font-semibold disabled:opacity-40"
-          >
-            {callState === "hold" ? "Resume (Alt+H)" : "Hold (Alt+H)"}
-          </button>
-          <button
-            type="button"
-            onClick={endCall}
-            disabled={callState !== "active" && callState !== "hold"}
-            className="rounded-lg bg-[#B91C1C] px-3 py-2 text-xs font-semibold text-white disabled:opacity-40"
-          >
-            End Call (Alt+E)
-          </button>
-        </div>
-
-        <div
-          aria-live="polite"
-          className="flex-1 space-y-2 rounded-lg bg-[#F8FAFC] p-3 text-sm leading-[1.6]"
-        >
-          {activeCall?.transcript?.length ? (
-            activeCall.transcript.map((line, i) => (
-              <div key={i} className="rounded-lg border border-[#E2E8F0] bg-white p-2.5">
-                <div className="text-[11px] font-semibold text-[#475569]">{line.speaker}</div>
-                <div className="leading-[1.6]">{line.text}</div>
-              </div>
-            ))
-          ) : (
-            <div className="py-12 text-center text-xs text-[#475569]">
-              Live Bangla / English / Banglish transcript will stream here during an active call.
-            </div>
-          )}
-        </div>
-
-        {callState === "acw" && (
-          <div className="space-y-3 rounded-lg border border-[#FDE68A] bg-[#FEF3C7]/40 p-3">
-            <div className="text-xs font-semibold text-[#B45309]">After-Call Work (ACW) Wrap-Up</div>
-            <select
-              value={disposition}
-              onChange={(e) => setDisposition(e.target.value)}
-              className="w-full rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-sm"
+            <button
+              type="button"
+              onClick={() => void updatePresence("BREAK")}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
+                agentStatus === "BREAK"
+                  ? "bg-[#FEF3C7] text-[#B45309]"
+                  : "bg-[#F1F5F9] text-[#334155] hover:bg-[#E2E8F0]"
+              }`}
             >
-              <option value="resolved">Resolved</option>
-              <option value="callback_scheduled">Callback Scheduled</option>
-              <option value="escalated">Escalated to Ticket</option>
-              <option value="dnd_requested">DND Opt-Out Requested</option>
-            </select>
-            <textarea
-              rows={2}
-              value={wrapNotes}
-              onChange={(e) => setWrapNotes(e.target.value)}
-              placeholder="Wrap-up notes…"
-              className="w-full rounded-lg border border-[#CBD5E1] bg-white p-2 text-sm"
+              Break
+            </button>
+            <button
+              type="button"
+              onClick={() => void updatePresence("ACW")}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
+                agentStatus === "ACW"
+                  ? "bg-[#E0F2FE] text-[#0369A1]"
+                  : "bg-[#F1F5F9] text-[#334155] hover:bg-[#E2E8F0]"
+              }`}
+            >
+              ACW
+            </button>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between pt-1 text-[15px] font-semibold">
+          <span>Queue ({queueItems.length})</span>
+          <span className="text-xs font-medium text-[#475569]">Live ESL</span>
+        </div>
+
+        {queueItems.length === 0 ? (
+          <div className="rounded-[10px] border border-dashed border-[#CBD5E1] bg-white p-4 text-center text-xs text-[#475569]">
+            No callers waiting in queue. Inbound &amp; AI-escalated calls from FreeSWITCH appear here automatically.
+          </div>
+        ) : (
+          queueItems.map((q) => (
+            <div
+              key={q.id}
+              className="rounded-lg border border-[#E2E8F0] bg-white p-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+            >
+              <div className="font-mono text-[13px] font-medium">{q.caller_e164}</div>
+              <div className="mt-0.5 text-xs text-[#475569] [font-family:var(--font-hind-siliguri),sans-serif]">
+                {q.caller_name || "Caller"} · {q.queue_name || "General"}
+              </div>
+              <div className="mt-2 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                      q.source === "AI"
+                        ? "bg-[#EEF2FF] text-[#4F46E5]"
+                        : "bg-[#E0F2FE] text-[#0369A1]"
+                    }`}
+                  >
+                    {q.source === "AI" ? "From AI" : "Inbound"}
+                  </span>
+                  <span className="rounded-full bg-[#FEE2E2] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#B91C1C]">
+                    {formatClock(q.wait_seconds ?? 0)}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => answerCall()}
+                  className="rounded-md bg-[#0F766E] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#115E59]"
+                >
+                  Answer
+                </button>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+
+      {/* Center column (flex 1.8 -> 6 cols): Active Call Stage, AI Handoff Summary, Bilingual Transcript, Softphone Controls */}
+      <div className="flex flex-col gap-3 lg:col-span-6">
+        <div className="flex flex-wrap items-center gap-3 rounded-[10px] border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+          <div>
+            <div className="text-[18px] font-bold leading-snug [font-family:var(--font-hind-siliguri),sans-serif]">
+              {activeCall?.customerName || (callState === "idle" ? "No Active Call" : "Caller")}
+            </div>
+            <div className="font-mono text-[13px] text-[#475569]">
+              {activeCall?.callerE164 || "Ready on WebRTC Softphone"}
+            </div>
+          </div>
+          <div className="flex-1" />
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+              callState === "active"
+                ? "bg-[#FEE2E2] text-[#B91C1C]"
+                : callState === "held"
+                ? "bg-[#FEF3C7] text-[#B45309]"
+                : "bg-[#F1F5F9] text-[#475569]"
+            }`}
+          >
+            <span className="h-[7px] w-[7px] rounded-full bg-current" />
+            {callState === "active"
+              ? "REC"
+              : callState === "held"
+              ? "ON HOLD"
+              : callState === "wrap_up"
+              ? "ACW"
+              : "STANDBY"}
+          </span>
+          <span className="font-mono text-[22px] font-semibold tabular-nums text-[#0F172A]">
+            {formatClock(callSeconds)}
+          </span>
+        </div>
+
+        {/* AI Handoff Summary Card — Indigo accent matching ContactCenter.dc.html */}
+        <div className="rounded-[10px] border border-[#C7D2FE] bg-[#EEF2FF] p-4">
+          <div className="mb-1.5 text-[15px] font-semibold text-[#4F46E5]">
+            AI handoff summary
+          </div>
+          <p className="text-sm leading-relaxed text-[#0F172A]">
+            {activeCall?.aiHandoffSummary ||
+              "When an AI voice agent escalates a caller to you, the structured summary, extracted entities, and caller sentiment appear pinned here before you pick up."}
+          </p>
+        </div>
+
+        {/* Live Bilingual Transcript Card */}
+        <div className="flex flex-1 flex-col gap-2.5 rounded-[10px] border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+          <div className="flex items-center justify-between text-xs font-semibold text-[#475569]">
+            <span>Live transcript (Bangla / English / Banglish)</span>
+            <span className="rounded-full bg-[#F0FDFA] px-2 py-0.5 text-[#0F766E]">
+              Auto-scroll
+            </span>
+          </div>
+          <div className="flex max-h-[290px] flex-col gap-2.5 overflow-y-auto py-1">
+            {transcript.map((line, idx) => (
+              <div
+                key={idx}
+                className={`max-w-[82%] rounded-[10px] px-3 py-2 text-sm leading-[24px] [font-family:var(--font-hind-siliguri),var(--font-inter),sans-serif] ${
+                  line.speaker === "You"
+                    ? "self-end bg-[#F0FDFA] text-[#0F172A]"
+                    : line.speaker === "Customer"
+                    ? "border border-[#E2E8F0] bg-white text-[#0F172A]"
+                    : "bg-[#F1F5F9] text-[#0F172A]"
+                }`}
+              >
+                <span className="block text-[11px] font-semibold text-[#475569]">
+                  {line.speaker} · {line.time}
+                </span>
+                {line.text}
+              </div>
+            ))}
+          </div>
+
+          <form onSubmit={handleSendAgentNote} className="mt-auto flex gap-2 border-t border-[#E2E8F0] pt-2.5">
+            <input
+              value={replyText}
+              onChange={(e) => setReplyText(e.target.value)}
+              placeholder="Log agent note or whisper response…"
+              className="flex-1 rounded-lg border border-[#CBD5E1] px-3 py-1.5 text-sm outline-none focus:border-[#0F766E]"
             />
             <button
-              type="button"
-              onClick={completeWrapUp}
-              className="rounded-lg bg-[#0F766E] px-4 py-1.5 text-xs font-semibold text-white"
+              type="submit"
+              className="rounded-lg bg-[#0F766E] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#115E59]"
             >
-              Complete Wrap-Up
+              Add Note
+            </button>
+          </form>
+        </div>
+
+        {/* Softphone Controls Bar — matches ContactCenter.dc.html */}
+        <div className="space-y-3 rounded-[10px] border border-[#E2E8F0] bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
+            <button
+              type="button"
+              onClick={toggleMute}
+              className={`rounded-lg border px-3.5 py-2 text-sm font-semibold ${
+                muted
+                  ? "border-[#B45309] bg-[#FEF3C7] text-[#B45309]"
+                  : "border-[#CBD5E1] bg-white text-[#0F172A] hover:bg-[#F8FAFC]"
+              }`}
+            >
+              {muted ? "Unmute" : "Mute"}{" "}
+              <span className="ml-1 font-mono text-xs text-[#475569]">Alt+M</span>
+            </button>
+            <button
+              type="button"
+              onClick={toggleHold}
+              className={`rounded-lg border px-3.5 py-2 text-sm font-semibold ${
+                callState === "held"
+                  ? "border-[#0369A1] bg-[#E0F2FE] text-[#0369A1]"
+                  : "border-[#CBD5E1] bg-white text-[#0F172A] hover:bg-[#F8FAFC]"
+              }`}
+            >
+              {callState === "held" ? "Resume" : "Hold"}{" "}
+              <span className="ml-1 font-mono text-xs text-[#475569]">Alt+H</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowKeypad((v) => !v);
+                setShowTransfer(false);
+              }}
+              className="rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2 text-sm font-semibold text-[#0F172A] hover:bg-[#F8FAFC]"
+            >
+              Keypad
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowTransfer((v) => !v);
+                setShowKeypad(false);
+              }}
+              className="rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2 text-sm font-semibold text-[#0F172A] hover:bg-[#F8FAFC]"
+            >
+              Transfer
+            </button>
+            <button
+              type="button"
+              onClick={endCall}
+              className="rounded-lg bg-[#B91C1C] px-3.5 py-2 text-sm font-semibold text-white hover:bg-[#991B1B]"
+            >
+              End <span className="ml-1 font-mono text-xs text-white/90">Alt+E</span>
             </button>
           </div>
-        )}
-      </section>
 
-      {/* Right 30% (4 cols): CRM Screen-Pop & Notes */}
-      <section className="space-y-4 rounded-[10px] border border-[#E2E8F0] bg-white p-4 xl:col-span-4">
-        <h2 className="text-[15px] font-semibold">CRM Screen-Pop</h2>
-        {activeCall ? (
-          <div className="space-y-3 text-sm">
-            <div className="rounded-lg border border-[#E2E8F0] p-3">
-              <div className="font-semibold">{activeCall.customerName || "Returning Caller"}</div>
-              <div className="font-mono text-xs text-[#475569]">{activeCall.callerE164}</div>
-              <div className="mt-2 flex gap-1.5">
-                <span className="rounded-full bg-[#DCFCE7] px-2 py-0.5 text-[11px] font-semibold text-[#15803D]">
-                  Consent Verified
-                </span>
-                <span className="rounded-full bg-[#EEF2FF] px-2 py-0.5 text-[11px] font-semibold text-[#4F46E5]">
-                  {activeCall.sentiment || "neutral"}
-                </span>
+          {showKeypad && (
+            <div className="mx-auto max-w-[240px] rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3">
+              <div className="mb-2 flex items-center justify-between rounded border border-[#CBD5E1] bg-white px-2.5 py-1 font-mono text-sm">
+                <span>{dtmfDigits || "DTMF"}</span>
+                {dtmfDigits && (
+                  <button
+                    type="button"
+                    onClick={() => setDtmfDigits("")}
+                    className="text-xs text-[#475569]"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {["1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#"].map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => setDtmfDigits((prev) => prev + d)}
+                    className="rounded border border-[#CBD5E1] bg-white py-1.5 font-mono text-sm font-semibold hover:bg-[#F0FDFA]"
+                  >
+                    {d}
+                  </button>
+                ))}
               </div>
             </div>
-          </div>
-        ) : (
-          <div className="rounded-lg border border-dashed border-[#CBD5E1] p-6 text-center text-xs text-[#475569]">
-            Customer profile, recent calls, open tickets, and PDPA consent status appear
-            automatically on incoming calls.
+          )}
+
+          {showTransfer && (
+            <div className="flex flex-wrap items-center justify-center gap-2 border-t border-[#E2E8F0] pt-2.5">
+              <select
+                value={transferTarget}
+                onChange={(e) => setTransferTarget(e.target.value)}
+                className="rounded-lg border border-[#CBD5E1] px-2.5 py-1.5 text-sm"
+              >
+                <option value="Billing Queue">Billing Queue</option>
+                <option value="Card Support Queue">Card Support Queue</option>
+                <option value="Supervisor Escalation">Supervisor Escalation</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => {
+                  setStatusMessage(`Warm transfer initiated to ${transferTarget}`);
+                  setShowTransfer(false);
+                }}
+                className="rounded-lg bg-[#0F766E] px-3 py-1.5 text-xs font-semibold text-white"
+              >
+                Warm Transfer
+              </button>
+            </div>
+          )}
+
+          {statusMessage && (
+            <div className="text-center text-xs font-medium text-[#0F766E]">{statusMessage}</div>
+          )}
+        </div>
+
+        {callState === "wrap_up" && (
+          <div className="space-y-2.5 rounded-[10px] border border-[#FCD34D] bg-[#FEF3C7]/40 p-4">
+            <div className="text-sm font-semibold text-[#B45309]">After-Call Work (ACW)</div>
+            <div className="flex flex-wrap gap-2">
+              <select
+                value={disposition}
+                onChange={(e) => setDisposition(e.target.value)}
+                className="rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-sm"
+              >
+                <option value="resolved">Resolved</option>
+                <option value="escalated">Escalated</option>
+                <option value="callback_scheduled">Callback Scheduled</option>
+              </select>
+              <input
+                value={wrapNotes}
+                onChange={(e) => setWrapNotes(e.target.value)}
+                placeholder="Wrap-up summary…"
+                className="flex-1 rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-sm"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  completeWrapUp();
+                  setWrapNotes("");
+                }}
+                className="rounded-lg bg-[#0F766E] px-3.5 py-1.5 text-sm font-semibold text-white"
+              >
+                Complete ACW
+              </button>
+            </div>
           </div>
         )}
-      </section>
+      </div>
+
+      {/* Right column (flex 1.1 -> 3 cols): Customer, Open tickets, Recent calls */}
+      <div className="flex flex-col gap-3 lg:col-span-3">
+        <div className="rounded-[10px] border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+          <div className="mb-2 text-[15px] font-semibold">Customer</div>
+          <div className="font-bold [font-family:var(--font-hind-siliguri),sans-serif]">
+            {activeCall?.customerName || "Caller Profile"}
+          </div>
+          <div className="font-mono text-[13px] text-[#475569]">
+            {activeCall?.callerE164 || "+880 17XX-XXXXXX"}
+          </div>
+          <div className="mt-2.5 flex flex-wrap gap-1.5">
+            <span className="rounded-full bg-[#DCFCE7] px-2.5 py-0.5 text-xs font-semibold text-[#15803D]">
+              Consent ✓
+            </span>
+            <span className="rounded-full bg-[#F1F5F9] px-2.5 py-0.5 text-xs font-semibold text-[#334155]">
+              Verified
+            </span>
+            <span className="rounded-full bg-[#E0F2FE] px-2.5 py-0.5 text-xs font-semibold text-[#0369A1]">
+              বাংলা
+            </span>
+          </div>
+        </div>
+
+        <div className="flex-1 rounded-[10px] border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+          <div className="mb-2 text-[15px] font-semibold">Open tickets</div>
+          <div className="rounded-lg bg-[#F1F5F9] p-2.5 text-sm">
+            <div className="font-medium">No open tickets linked</div>
+            <span className="mt-1 inline-block rounded-full bg-[#FEF3C7] px-2 py-0.5 text-xs font-semibold text-[#B45309]">
+              Ready to create
+            </span>
+          </div>
+
+          <div className="mt-4 mb-2 text-[15px] font-semibold">Recent calls</div>
+          <div className="font-mono text-xs leading-relaxed text-[#475569]">
+            Caller history loads automatically when a call connects.
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

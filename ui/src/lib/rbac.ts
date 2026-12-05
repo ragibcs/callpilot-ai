@@ -39,7 +39,7 @@ export const CALLPILOT_NAV_ITEMS: NavItem[] = [
   {
     id: "agents",
     label: "AI Agents",
-    href: "/workflow",
+    href: "/agents",
     group: "AI & Automation",
     roles: ["SUPER_ADMIN", "ORG_ADMIN", "SUPERVISOR", "ANALYST"],
   },
