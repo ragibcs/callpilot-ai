@@ -1,14 +1,16 @@
-"""Async FreeSWITCH Inbound ESL Event Listener bridging live telephony events to DB & SSE."""
+"""Async FreeSWITCH Inbound ESL Event Listener bridging live telephony events to DB, MinIO & SSE."""
 
 import asyncio
-import os
 from dataclasses import dataclass
-from typing import Callable, Awaitable
+import math
+import os
+from typing import Awaitable, Callable
 
 from loguru import logger
 
 from api.db import db_client
 from api.services.contact_center.event_hub import cc_event_hub
+from api.services.storage import storage_fs
 
 
 @dataclass(frozen=True)
@@ -42,8 +44,40 @@ def parse_esl_event_block(raw_block: str) -> ESLEvent | None:
     )
 
 
+async def read_esl_frame(reader: asyncio.StreamReader) -> tuple[dict[str, str], str]:
+    """Read a Content-Length-framed FreeSWITCH ESL message cleanly."""
+    header_bytes = await reader.readuntil(b"\n\n")
+    outer_headers: dict[str, str] = {}
+    for line in header_bytes.decode("utf-8", errors="replace").splitlines():
+        if ":" in line:
+            k, v = line.split(":", 1)
+            outer_headers[k.strip()] = v.strip()
+
+    content_length_raw = outer_headers.get("Content-Length", "0")
+    content_length = int(content_length_raw) if content_length_raw.isdigit() else 0
+    body = ""
+    if content_length > 0:
+        body_bytes = await reader.readexactly(content_length)
+        body = body_bytes.decode("utf-8", errors="replace")
+    return outer_headers, body
+
+
+async def _upload_and_cleanup_recording(organization_id: int, call_uuid: str) -> str:
+    s3_key = f"{organization_id}/recordings/{call_uuid}.wav"
+    spool_root = os.getenv("CALLPILOT_RECORDINGS_DIR", "/var/spool/callpilot/recordings")
+    local_path = os.path.join(spool_root, str(organization_id), f"{call_uuid}.wav")
+    if os.path.exists(local_path):
+        try:
+            await storage_fs.aupload_file(local_path, s3_key)
+            os.unlink(local_path)
+            logger.info("Uploaded recording {} to {} and cleaned spool", local_path, s3_key)
+        except Exception as exc:
+            logger.error("Failed uploading recording {}: {}", local_path, exc)
+    return s3_key
+
+
 async def handle_esl_event(evt: ESLEvent) -> None:
-    """Dispatch parsed FreeSWITCH ESL events to Contact Center SSE & BTRC CDR persistence."""
+    """Dispatch parsed FreeSWITCH ESL events to Contact Center SSE, MinIO & BTRC CDR persistence."""
     if evt.organization_id <= 0:
         return
 
@@ -57,6 +91,28 @@ async def handle_esl_event(evt: ESLEvent) -> None:
                 "callee": evt.headers.get("Caller-Destination-Number", ""),
             },
         )
+    elif evt.event_name == "DTMF":
+        cc_event_hub.publish(
+            evt.organization_id,
+            "call.dtmf",
+            {
+                "call_uuid": evt.call_uuid,
+                "digit": evt.headers.get("DTMF-Digit", ""),
+                "duration": evt.headers.get("DTMF-Duration", ""),
+            },
+        )
+    elif evt.event_name == "CUSTOM":
+        cc_event_hub.publish(
+            evt.organization_id,
+            "callcenter.info",
+            {
+                "call_uuid": evt.call_uuid,
+                "subclass": evt.headers.get("Event-Subclass", ""),
+                "action": evt.headers.get("CC-Action", ""),
+                "queue": evt.headers.get("CC-Queue", ""),
+                "agent": evt.headers.get("CC-Agent", ""),
+            },
+        )
     elif evt.event_name == "CHANNEL_HANGUP_COMPLETE":
         duration_raw = evt.headers.get("variable_billsec") or evt.headers.get("variable_duration") or "0"
         duration = int(duration_raw) if duration_raw.isdigit() else 0
@@ -65,6 +121,7 @@ async def handle_esl_event(evt: ESLEvent) -> None:
         direction = "OUTBOUND" if evt.headers.get("Call-Direction") == "outbound" else "INBOUND"
         disclosure = evt.headers.get("variable_callpilot_disclosure_played", "true").lower() == "true"
 
+        s3_key = await _upload_and_cleanup_recording(evt.organization_id, evt.call_uuid)
         await db_client.upsert_cdr(
             evt.organization_id,
             call_uuid=evt.call_uuid,
@@ -72,10 +129,14 @@ async def handle_esl_event(evt: ESLEvent) -> None:
             caller_phone=caller,
             callee_phone=callee,
             duration_seconds=duration,
-            recording_s3_key=f"{evt.organization_id}/recordings/{evt.call_uuid}.wav",
+            recording_s3_key=s3_key,
             disclosure_played=disclosure,
             outcome=evt.headers.get("Hangup-Cause", "NORMAL_CLEARING").lower(),
         )
+        if duration > 0 and hasattr(db_client, "increment_org_minutes_used"):
+            await db_client.increment_org_minutes_used(
+                evt.organization_id, max(1, math.ceil(duration / 60))
+            )
         cc_event_hub.publish(
             evt.organization_id,
             "call.ended",
@@ -105,27 +166,36 @@ class FreeSWITCHESLEventListener:
         while self._running:
             try:
                 reader, writer = await asyncio.open_connection(self.host, self.port)
-                await reader.readuntil(b"\n\n")
+                await read_esl_frame(reader)
                 writer.write(f"auth {self.password}\n\n".encode("utf-8"))
                 await writer.drain()
-                await reader.readuntil(b"\n\n")
+                await read_esl_frame(reader)
                 writer.write(
                     b"event plain CHANNEL_ANSWER CHANNEL_HANGUP_COMPLETE DTMF CUSTOM callcenter::info\n\n"
                 )
                 await writer.drain()
-                logger.info("Connected to FreeSWITCH ESL event stream at {}:{}", self.host, self.port)
+                await read_esl_frame(reader)
+                logger.info(
+                    "Connected to FreeSWITCH ESL event stream at {}:{}", self.host, self.port
+                )
 
                 while self._running:
-                    block = await reader.readuntil(b"\n\n")
-                    evt = parse_esl_event_block(block.decode("utf-8", errors="replace"))
+                    outer_headers, body = await read_esl_frame(reader)
+                    raw_event = body if body else "\n".join(
+                        f"{k}: {v}" for k, v in outer_headers.items()
+                    )
+                    evt = parse_esl_event_block(raw_event)
                     if evt is not None:
                         await self._on_event(evt)
             except asyncio.CancelledError:
-                self._running = False
-                raise
+                break
             except Exception as exc:
-                logger.warning("FreeSWITCH ESL listener reconnecting after error: {}", exc)
-                await asyncio.sleep(3.0)
+                logger.warning("FreeSWITCH ESL disconnected ({}); retrying in 5s", exc)
+                await asyncio.sleep(5)
 
     def stop(self) -> None:
         self._running = False
+
+
+if __name__ == "__main__":
+    asyncio.run(FreeSWITCHESLEventListener().run_forever())

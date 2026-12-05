@@ -54,8 +54,52 @@ async def process_workflow_completion(_ctx, workflow_run_id: int):
                 ),
             )
         )
+    async def _run_callpilot_intelligence() -> None:
+        import math
+
+        from api.services.intelligence.insights import extract_call_insights
+
+        ctx_vars = run.initial_context or {}
+        gathered = run.gathered_context or {}
+        transcript = gathered.get("transcript") or []
+        insight = extract_call_insights(transcript if isinstance(transcript, list) else [])
+        caller = ctx_vars.get("caller_number") or "+8801700000000"
+        callee = ctx_vars.get("called_number") or "+8809612000111"
+        direction = "OUTBOUND" if str(ctx_vars.get("direction", "")).lower() == "outbound" else "INBOUND"
+        duration_sec = int(gathered.get("call_duration_seconds") or 0)
+        call_uuid = str(ctx_vars.get("call_uuid") or f"wr-{workflow_run_id}")
+        try:
+            await db_client.upsert_cdr(
+                organization_id,
+                call_uuid=call_uuid,
+                direction=direction,
+                caller_phone=caller,
+                callee_phone=callee,
+                duration_seconds=duration_sec,
+                recording_s3_key=f"{organization_id}/recordings/{call_uuid}.wav",
+                transcript_json=transcript if isinstance(transcript, list) else [],
+                ai_summary=insight.summary,
+                sentiment=insight.sentiment,
+                outcome=insight.outcome,
+                action_items_json=insight.action_items,
+            )
+            if insight.dnd_requested:
+                await db_client.upsert_dnc_number(
+                    organization_id,
+                    raw_phone=caller,
+                    source="VOICE_OPTOUT",
+                    reason="Detected opt-out phrase in call transcript",
+                )
+            if duration_sec > 0 and hasattr(db_client, "increment_org_minutes_used"):
+                await db_client.increment_org_minutes_used(
+                    organization_id, max(1, math.ceil(duration_sec / 60))
+                )
+        except Exception as exc:
+            logger.warning("CallPilot post-call intelligence skipped for run {}: {}", workflow_run_id, exc)
+
     operations.extend(
         [
+            ("callpilot_intelligence", _run_callpilot_intelligence),
             (
                 "integrations",
                 lambda: run_integrations_post_workflow_run(_ctx, workflow_run_id),

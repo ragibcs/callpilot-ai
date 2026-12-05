@@ -310,6 +310,38 @@ class CampaignCallDispatcher:
             phone_number = queued_run.context_variables.get("phone_number")
             if not phone_number:
                 raise ValueError(f"No phone number in queued run {queued_run.id}")
+
+            # Server-side CallPilot AI compliance gate: DND + PDPA consent + Asia/Dhaka hours + local quota
+            from api.services.billing.bd_gateways import check_local_quota
+            from api.services.compliance.dial_guard import check_outbound_dial_allowed
+
+            dnd_set = await db_client.get_active_dnd_set(campaign.organization_id)
+            consented_set = await db_client.get_consented_phone_set(campaign.organization_id)
+            dial_decision = check_outbound_dial_allowed(
+                phone_number,
+                dnd_set=dnd_set,
+                consented_set=consented_set,
+            )
+            if not dial_decision.allowed:
+                raise ValueError(
+                    f"Outbound dial blocked by compliance gate ({dial_decision.reason}) for {phone_number}"
+                )
+
+            sub = await db_client.get_org_subscription(campaign.organization_id)
+            if sub is not None:
+                if getattr(sub, "status", "active") == "suspended":
+                    raise ValueError(
+                        f"Organization {campaign.organization_id} subscription is suspended"
+                    )
+                quota = check_local_quota(
+                    plan_code=sub.plan_code,
+                    minutes_used=int(sub.minutes_used or 0),
+                    active_calls=0,
+                    active_seats=0,
+                )
+                if not quota.allowed:
+                    raise ValueError(f"Outbound dial blocked by local quota ({quota.reason})")
+
             split = campaign_split(campaign)
             variant = pick_variant(split, phone_number)
             workflow_id = variant["workflow_id"]

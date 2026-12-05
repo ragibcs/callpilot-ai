@@ -5,6 +5,8 @@ import { usePathname } from "next/navigation";
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { type Invitation, Registerer, SessionState, UserAgent } from "sip.js";
 
+import { callpilotFetch } from "@/lib/callpilotApi";
+
 export type SoftphoneCallState = "idle" | "ringing" | "active" | "hold" | "acw";
 
 export interface ActiveCallSession {
@@ -43,6 +45,25 @@ export function SipProvider({ children }: { children: React.ReactNode }) {
 
   const uaRef = useRef<UserAgent | null>(null);
   const invitationRef = useRef<Invitation | null>(null);
+  const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
+
+  const attachRemoteAudio = useCallback((invitation: Invitation) => {
+    try {
+      const sdh = invitation.sessionDescriptionHandler as
+        | { peerConnection?: RTCPeerConnection }
+        | undefined;
+      const pc = sdh?.peerConnection;
+      if (!pc || !remoteAudioRef.current) return;
+      const stream = new MediaStream();
+      pc.getReceivers().forEach((receiver) => {
+        if (receiver.track) stream.addTrack(receiver.track);
+      });
+      remoteAudioRef.current.srcObject = stream;
+      void remoteAudioRef.current.play().catch(() => {});
+    } catch {
+      // ignore audio attach errors in headless/test environments
+    }
+  }, []);
 
   const registerSip = useCallback(
     async ({ wssUrl, sipUri, password }: { wssUrl: string; sipUri: string; password: string }) => {
@@ -63,8 +84,10 @@ export function SipProvider({ children }: { children: React.ReactNode }) {
             setCallState("ringing");
             invitation.stateChange.addListener((state) => {
               if (state === SessionState.Established) {
+                attachRemoteAudio(invitation);
                 setCallState("active");
               } else if (state === SessionState.Terminated) {
+                if (remoteAudioRef.current) remoteAudioRef.current.srcObject = null;
                 invitationRef.current = null;
                 setCallState("acw");
               }
@@ -78,7 +101,7 @@ export function SipProvider({ children }: { children: React.ReactNode }) {
       uaRef.current = ua;
       setWssConnected(true);
     },
-    []
+    [attachRemoteAudio]
   );
 
   useEffect(() => {
@@ -100,11 +123,46 @@ export function SipProvider({ children }: { children: React.ReactNode }) {
     setCallState("active");
   }, []);
 
-  const toggleMute = useCallback(() => setMuted((m) => !m), []);
+  const toggleMute = useCallback(() => {
+    setMuted((prev) => {
+      const next = !prev;
+      const sdh = invitationRef.current?.sessionDescriptionHandler as
+        | { peerConnection?: RTCPeerConnection }
+        | undefined;
+      sdh?.peerConnection?.getSenders().forEach((sender) => {
+        if (sender.track && sender.track.kind === "audio") {
+          sender.track.enabled = !next;
+        }
+      });
+      if (activeCall?.callUuid) {
+        void callpilotFetch(`/api/v1/cc/calls/${activeCall.callUuid}/mute?mute=${next}`, {
+          method: "POST",
+        }).catch(() => {});
+      }
+      return next;
+    });
+  }, [activeCall?.callUuid]);
 
   const toggleHold = useCallback(() => {
-    setCallState((s) => (s === "active" ? "hold" : s === "hold" ? "active" : s));
-  }, []);
+    setCallState((s) => {
+      const next = s === "active" ? "hold" : s === "hold" ? "active" : s;
+      const onHold = next === "hold";
+      const sdh = invitationRef.current?.sessionDescriptionHandler as
+        | { peerConnection?: RTCPeerConnection }
+        | undefined;
+      sdh?.peerConnection?.getSenders().forEach((sender) => {
+        if (sender.track && sender.track.kind === "audio") {
+          sender.track.enabled = !onHold;
+        }
+      });
+      if (activeCall?.callUuid && (next === "hold" || next === "active")) {
+        void callpilotFetch(`/api/v1/cc/calls/${activeCall.callUuid}/hold?hold=${onHold}`, {
+          method: "POST",
+        }).catch(() => {});
+      }
+      return next;
+    });
+  }, [activeCall?.callUuid]);
 
   const endCall = useCallback(() => {
     if (invitationRef.current) {
@@ -164,6 +222,7 @@ export function SipProvider({ children }: { children: React.ReactNode }) {
       }}
     >
       {children}
+      <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
 
       {showFloatingDock && activeCall && (
         <div

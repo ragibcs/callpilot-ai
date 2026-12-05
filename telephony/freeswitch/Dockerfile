@@ -282,9 +282,14 @@ COPY --from=sounds /sounds/ /usr/local/freeswitch/sounds/
 # a call. They are not in the stock packs, so SOUNDS=none does not remove them,
 # and a build without them fails here rather than playing silence on a live call.
 COPY sounds/aicc/ /usr/local/freeswitch/sounds/aicc/
+COPY sounds/callpilot/ /usr/local/freeswitch/sounds/callpilot/
 RUN for lang in zh en; do \
       test -s "/usr/local/freeswitch/sounds/aicc/$lang/bot-unavailable.wav" \
         || { echo "missing or empty sounds/aicc/$lang/bot-unavailable.wav" >&2; exit 1; }; \
+    done && \
+    for f in disclosure_bn.wav disclosure_en.wav; do \
+      test -s "/usr/local/freeswitch/sounds/callpilot/$f" \
+        || { echo "missing or empty sounds/callpilot/$f" >&2; exit 1; }; \
     done
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
