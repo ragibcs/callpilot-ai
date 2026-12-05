@@ -31,6 +31,10 @@ from api.services.call_concurrency import (
     WorkflowRunSlotAlreadyBoundError,
     call_concurrency,
 )
+from api.services.compliance.dial_guard import (
+    OutboundComplianceError,
+    enforce_outbound_compliance,
+)
 from api.services.quota_service import authorize_workflow_run_start
 from api.services.telephony import ws_auth
 from api.services.telephony.call_transfer_manager import get_call_transfer_manager
@@ -148,6 +152,16 @@ async def initiate_call(
             status_code=400,
             detail="Phone number must be provided in request or set in organization preferences",
         )
+
+    # CallPilot AI server-side compliance & quota gate (DND, consent, hours, subscription)
+    try:
+        phone_number = await enforce_outbound_compliance(
+            user.selected_organization_id,
+            phone_number,
+            db=db_client,
+        )
+    except OutboundComplianceError as exc:
+        raise exc.to_http_exception() from exc
 
     workflow = await db_client.get_workflow(
         request.workflow_id, organization_id=user.selected_organization_id

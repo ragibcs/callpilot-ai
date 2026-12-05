@@ -20,6 +20,10 @@ from api.services.call_concurrency import (
     CallConcurrencyLimitError,
     call_concurrency,
 )
+from api.services.compliance.dial_guard import (
+    OutboundComplianceError,
+    enforce_outbound_compliance,
+)
 from api.services.quota_service import authorize_workflow_run_start
 from api.services.telephony.factory import get_telephony_provider_by_id
 from api.services.telephony.outbound_readiness import (
@@ -242,6 +246,16 @@ async def _execute_resolved_target(
             raise HTTPException(status_code=400, detail="from_phone_number_not_found")
         from_number = phone_row.address_normalized
 
+    # CallPilot AI server-side compliance & quota gate (DND, consent, hours, subscription)
+    try:
+        normalized_phone = await enforce_outbound_compliance(
+            target.organization_id,
+            request.phone_number,
+            db=db_client,
+        )
+    except OutboundComplianceError as exc:
+        raise exc.to_http_exception() from exc
+
     # 7. Determine the workflow run mode based on provider type
     workflow_run_mode = provider.PROVIDER_NAME
 
@@ -251,7 +265,7 @@ async def _execute_resolved_target(
     initial_context = {
         "provider": provider.PROVIDER_NAME,
         "direction": "outbound",
-        "phone_number": request.phone_number,
+        "phone_number": normalized_phone,
         "trigger_mode": "test" if use_draft else "production",
         "telephony_configuration_id": resolved_cfg_id,
         "agent_identifier": target.identifier_value,
@@ -271,7 +285,7 @@ async def _execute_resolved_target(
     )
     # The destination describes the actual call and must not be overridden by
     # caller-supplied context.
-    initial_context["called_number"] = request.phone_number
+    initial_context["called_number"] = normalized_phone
     if from_number is not None:
         initial_context["caller_number"] = from_number
 
@@ -360,7 +374,7 @@ async def _execute_resolved_target(
     # the stream connection fails.
     try:
         result = await provider.initiate_call(
-            to_number=request.phone_number,
+            to_number=normalized_phone,
             webhook_url=webhook_url,
             workflow_run_id=workflow_run.id,
             from_number=from_number,

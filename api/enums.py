@@ -181,6 +181,7 @@ class OrganizationConfigurationKey(Enum):
         "ORGANIZATION_BOOTSTRAP"  # Single-winner lease for post-signup provisioning
     )
     MPS_SIGNUP_GRANT = "MPS_SIGNUP_GRANT"  # Team grant / per-actor claim results
+    CALLING_HOURS = "CALLING_HOURS"  # Compliance calling window {start_hour, end_hour, timezone}
 
 
 class UserConfigurationKey(Enum):

@@ -9,6 +9,7 @@ import aiohttp
 from loguru import logger
 
 from api.db import db_client
+from api.db.base_client import reset_db_rls_context, set_db_rls_context
 from api.db.models import QueuedRunModel, WorkflowRunModel
 from api.enums import WorkflowRunState
 from api.services.call_concurrency import (
@@ -24,6 +25,10 @@ from api.services.campaign.errors import (
     ConcurrentSlotAcquisitionError,
 )
 from api.services.campaign.traffic_split import campaign_split, pick_variant
+from api.services.compliance.dial_guard import (
+    OutboundDeferredError,
+    enforce_outbound_compliance,
+)
 from api.services.quota_service import authorize_workflow_run_start
 from api.services.workflow.initial_context import merge_external_initial_context
 from api.services.workflow.run_creation import prepare_workflow_run_inputs
@@ -185,8 +190,9 @@ class CampaignCallDispatcher:
                     ConcurrentSlotAcquisitionError,
                     CampaignRateLimitTimeout,
                     CampaignDispatchPaused,
+                    OutboundDeferredError,
                 ):
-                    # Admission deferral must not consume a contact attempt.
+                    # Admission or calling-hours deferral must not consume a contact attempt.
                     return
                 except asyncio.CancelledError:
                     raise
@@ -303,6 +309,7 @@ class CampaignCallDispatcher:
         attempted = False
         accepted = False
         initiation_error = None
+        rls_tokens = set_db_rls_context(campaign.organization_id)
         try:
             # Avoid creating workflow history for contacts already paused while
             # they waited for capacity or a batch setup slot.
@@ -311,31 +318,13 @@ class CampaignCallDispatcher:
             if not phone_number:
                 raise ValueError(f"No phone number in queued run {queued_run.id}")
 
-            # Server-side CallPilot AI compliance gate: DND + PDPA consent + Asia/Dhaka hours + local quota
-            from api.services.billing.bd_gateways import check_local_quota
-            from api.services.compliance.dial_guard import check_outbound_dial_allowed
-
-            dnd_set = await db_client.get_active_dnd_set(campaign.organization_id)
-            consented_set = await db_client.get_consented_phone_set(campaign.organization_id)
-            dial_decision = check_outbound_dial_allowed(
-                raw_phone=phone_number,
-                dnd_set=dnd_set,
-                consented_set=consented_set,
+            # Server-side CallPilot AI compliance gate: DND + PDPA consent + configurable hours + fail-closed quota
+            phone_number = await enforce_outbound_compliance(
+                campaign.organization_id,
+                phone_number,
+                allow_defer=True,
+                db=db_client,
             )
-            if not dial_decision.allowed:
-                raise ValueError(
-                    f"Outbound dial blocked by compliance gate ({dial_decision.reason}) for {phone_number}"
-                )
-
-            sub = await db_client.get_org_subscription(campaign.organization_id)
-            if sub is not None:
-                quota_ok, quota_reason = check_local_quota(
-                    minutes_used=int(sub.minutes_used or 0),
-                    plan_code=sub.plan_code,
-                    status=getattr(sub, "status", "active"),
-                )
-                if not quota_ok:
-                    raise ValueError(f"Outbound dial blocked by local quota ({quota_reason})")
 
             split = campaign_split(campaign)
             variant = pick_variant(split, phone_number)
@@ -485,6 +474,8 @@ class CampaignCallDispatcher:
                 )
             )
             raise
+        finally:
+            reset_db_rls_context(rls_tokens)
 
     async def _finish_interrupted_dispatch(
         self,
@@ -553,6 +544,14 @@ class CampaignCallDispatcher:
                     queued_run_id=queued_run.id,
                     state="failed",
                     processed_at=datetime.now(UTC),
+                )
+            elif isinstance(error, OutboundDeferredError):
+                await db_client.update_queued_run(
+                    queued_run_id=queued_run.id,
+                    state="queued",
+                    claimed_at=None,
+                    scheduled_for=error.next_window_utc,
+                    retry_reason="outside_calling_hours",
                 )
             elif isinstance(
                 error,

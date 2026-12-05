@@ -19,7 +19,7 @@ class OrganizationConfigurationClient(BaseDBClient):
         self, organization_id: int, keys: list[str]
     ) -> dict:
         """Read selected organization state in one round trip."""
-        async with self.async_session() as session:
+        async with self.tenant_session(organization_id) as session:
             rows = await session.execute(
                 select(
                     OrganizationConfigurationModel.key,
@@ -35,7 +35,7 @@ class OrganizationConfigurationClient(BaseDBClient):
         self, organization_id: int, key: str
     ) -> Optional[OrganizationConfigurationModel]:
         """Get a specific configuration for an organization by key."""
-        async with self.async_session() as session:
+        async with self.tenant_session(organization_id) as session:
             result = await session.execute(
                 select(OrganizationConfigurationModel).where(
                     OrganizationConfigurationModel.organization_id == organization_id,
@@ -48,7 +48,7 @@ class OrganizationConfigurationClient(BaseDBClient):
         self, organization_id: int
     ) -> list[OrganizationConfigurationModel]:
         """Get all configurations for an organization."""
-        async with self.async_session() as session:
+        async with self.tenant_session(organization_id) as session:
             result = await session.execute(
                 select(OrganizationConfigurationModel).where(
                     OrganizationConfigurationModel.organization_id == organization_id
@@ -63,7 +63,7 @@ class OrganizationConfigurationClient(BaseDBClient):
         value: Any,
     ) -> OrganizationConfigurationModel:
         """Create or update a configuration for an organization."""
-        async with self.async_session() as session:
+        async with self.tenant_session(organization_id) as session:
             now = datetime.now(UTC)
             # First try to get existing configuration
             result = await session.execute(
@@ -88,11 +88,7 @@ class OrganizationConfigurationClient(BaseDBClient):
                 )
                 session.add(config)
 
-            try:
-                await session.commit()
-            except Exception as e:
-                await session.rollback()
-                raise e
+            await session.flush()
             await session.refresh(config)
             return config
 

@@ -8,8 +8,13 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 
 from api.db import db_client
+from api.enums import OrganizationConfigurationKey
 from api.services.auth.rbac import AuthContext, Role, require_roles
-from api.services.compliance.dial_guard import preflight_campaign_contacts
+from api.services.compliance.dial_guard import (
+    CallingWindowConfig,
+    get_org_calling_window,
+    preflight_campaign_contacts,
+)
 from api.services.crm.memory import build_caller_memory
 from api.services.kb.faq_suggest import mine_faq_suggestions
 from api.services.kb.local_parser import chunk_text, extract_text_from_file
@@ -48,6 +53,12 @@ class CampaignPreflightRequest(BaseModel):
     dnd_phones: list[str] = Field(default_factory=list)
     consented_phones: list[str] = Field(default_factory=list)
     use_db_compliance: bool = True
+
+
+class CallingHoursRequest(BaseModel):
+    start_hour: int = Field(ge=0, le=23)
+    end_hour: int = Field(ge=1, le=24)
+    timezone: str = "Asia/Dhaka"
 
 
 class TicketCreateRequest(BaseModel):
@@ -463,6 +474,61 @@ async def record_consent(
     }
 
 
+@router.get("/compliance/calling-hours")
+async def read_calling_hours(
+    ctx: AuthContext = Depends(
+        require_roles(Role.AGENT, Role.SUPERVISOR, Role.ORG_ADMIN, Role.ANALYST, Role.SUPER_ADMIN)
+    ),
+):
+    window = await get_org_calling_window(ctx.organization_id, db=db_client)
+    return {
+        "organization_id": ctx.organization_id,
+        "start_hour": window.start_hour,
+        "end_hour": window.end_hour,
+        "timezone": window.timezone_name,
+    }
+
+
+@router.put("/compliance/calling-hours")
+async def update_calling_hours(
+    payload: CallingHoursRequest,
+    ctx: AuthContext = Depends(require_roles(Role.ORG_ADMIN, Role.SUPER_ADMIN)),
+):
+    try:
+        window = CallingWindowConfig(
+            start_hour=payload.start_hour,
+            end_hour=payload.end_hour,
+            timezone_name=payload.timezone,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    value = {
+        "start_hour": window.start_hour,
+        "end_hour": window.end_hour,
+        "timezone": window.timezone_name,
+    }
+    await db_client.upsert_configuration(
+        ctx.organization_id,
+        OrganizationConfigurationKey.CALLING_HOURS.value,
+        value,
+    )
+    await db_client.create_audit_log(
+        ctx.organization_id,
+        actor_user_id=ctx.user.id,
+        actor_role=ctx.role.value,
+        action="compliance.calling_hours_updated",
+        resource_type="organization_configuration",
+        resource_id=OrganizationConfigurationKey.CALLING_HOURS.value,
+        metadata_json=value,
+        ip_address=ctx.ip_address,
+    )
+    return {
+        "organization_id": ctx.organization_id,
+        **value,
+    }
+
+
 @router.post("/campaigns/preflight")
 async def campaign_preflight(
     payload: CampaignPreflightRequest,
@@ -477,8 +543,14 @@ async def campaign_preflight(
         dnd_set |= await db_client.get_active_dnd_set(ctx.organization_id)
         consented_set |= await db_client.get_consented_phone_set(ctx.organization_id)
 
+    window = await get_org_calling_window(ctx.organization_id, db=db_client)
     report = preflight_campaign_contacts(
-        payload.phones, dnd_set=dnd_set, consented_set=consented_set
+        payload.phones,
+        dnd_set=dnd_set,
+        consented_set=consented_set,
+        start_hour=window.start_hour,
+        end_hour=window.end_hour,
+        timezone_name=window.timezone_name,
     )
     return {
         "total_rows": report.total_rows,
@@ -487,4 +559,9 @@ async def campaign_preflight(
         "dnd_excluded_count": report.dnd_excluded_count,
         "missing_consent_count": report.missing_consent_count,
         "outside_hours": report.outside_hours,
+        "calling_hours": {
+            "start_hour": window.start_hour,
+            "end_hour": window.end_hour,
+            "timezone": window.timezone_name,
+        },
     }
