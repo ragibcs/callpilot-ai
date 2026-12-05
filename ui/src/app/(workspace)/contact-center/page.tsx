@@ -87,7 +87,7 @@ export default function LiveContactCenterPage() {
   }, []);
 
   useEffect(() => {
-    if (callState !== "active" && callState !== "held") {
+    if (callState !== "active" && callState !== "hold") {
       setCallSeconds(0);
       return;
     }
@@ -250,7 +250,7 @@ export default function LiveContactCenterPage() {
             className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
               callState === "active"
                 ? "bg-[#FEE2E2] text-[#B91C1C]"
-                : callState === "held"
+                : callState === "hold"
                 ? "bg-[#FEF3C7] text-[#B45309]"
                 : "bg-[#F1F5F9] text-[#475569]"
             }`}
@@ -258,9 +258,9 @@ export default function LiveContactCenterPage() {
             <span className="h-[7px] w-[7px] rounded-full bg-current" />
             {callState === "active"
               ? "REC"
-              : callState === "held"
+              : callState === "hold"
               ? "ON HOLD"
-              : callState === "wrap_up"
+              : callState === "acw"
               ? "ACW"
               : "STANDBY"}
           </span>
@@ -275,7 +275,7 @@ export default function LiveContactCenterPage() {
             AI handoff summary
           </div>
           <p className="text-sm leading-relaxed text-[#0F172A]">
-            {activeCall?.aiHandoffSummary ||
+            {activeCall?.aiSummary ||
               "When an AI voice agent escalates a caller to you, the structured summary, extracted entities, and caller sentiment appear pinned here before you pick up."}
           </p>
         </div>
@@ -343,12 +343,12 @@ export default function LiveContactCenterPage() {
               type="button"
               onClick={toggleHold}
               className={`rounded-lg border px-3.5 py-2 text-sm font-semibold ${
-                callState === "held"
+                callState === "hold"
                   ? "border-[#0369A1] bg-[#E0F2FE] text-[#0369A1]"
                   : "border-[#CBD5E1] bg-white text-[#0F172A] hover:bg-[#F8FAFC]"
               }`}
             >
-              {callState === "held" ? "Resume" : "Hold"}{" "}
+              {callState === "hold" ? "Resume" : "Hold"}{" "}
               <span className="ml-1 font-mono text-xs text-[#475569]">Alt+H</span>
             </button>
             <button
@@ -438,7 +438,7 @@ export default function LiveContactCenterPage() {
           )}
         </div>
 
-        {callState === "wrap_up" && (
+        {callState === "acw" && (
           <div className="space-y-2.5 rounded-[10px] border border-[#FCD34D] bg-[#FEF3C7]/40 p-4">
             <div className="text-sm font-semibold text-[#B45309]">After-Call Work (ACW)</div>
             <div className="flex flex-wrap gap-2">
